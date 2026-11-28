@@ -11,8 +11,59 @@
   </div>
 
   <div class="card-body">
+    <?php
+      $scopeVal        = $scope ?? 'all';
+      $statusVal       = $statusFilter ?? 'all';
+      $modalityVal     = $modalityFilter ?? 'ALL';
+      $canFilterScope  = ! empty($canFilterScope);
+      $filterColClass  = $canFilterScope ? 'col-12 col-sm-6 col-lg-3' : 'col-12 col-sm-4';
+      $hasActiveFilter = ! empty($search)
+          || ($datePreset ?? 'all') !== 'all'
+          || $scopeVal !== 'all'
+          || $statusVal !== 'all'
+          || $modalityVal !== 'ALL';
+    ?>
     <form id="studiesSearchForm" method="get" action="<?= base_url('studies') ?>" class="row g-2 mb-3">
-      <div class="col-12">
+      <?php if ($canFilterScope): ?>
+      <div class="<?= $filterColClass ?>">
+        <div class="input-group flex-nowrap">
+          <span class="input-group-text"><i class="ti ti-user-check"></i></span>
+          <div class="flex-grow-1 min-w-0">
+            <select name="scope" class="form-select studies-filter-select" aria-label="Filtrar por asignación">
+              <option value="all" <?= $scopeVal === 'all' ? 'selected' : '' ?>>Asignación: Todos</option>
+              <option value="mine" <?= $scopeVal === 'mine' ? 'selected' : '' ?>>Asignación: Mis asignados</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <?php endif; ?>
+      <div class="<?= $filterColClass ?>">
+        <div class="input-group flex-nowrap">
+          <span class="input-group-text"><i class="ti ti-list-check"></i></span>
+          <div class="flex-grow-1 min-w-0">
+            <select name="status" class="form-select studies-filter-select" aria-label="Filtrar por estado">
+              <option value="all" <?= $statusVal === 'all' ? 'selected' : '' ?>>Estado: Todos</option>
+              <option value="pending" <?= $statusVal === 'pending' ? 'selected' : '' ?>>Estado: Pendientes</option>
+              <option value="in_review" <?= $statusVal === 'in_review' ? 'selected' : '' ?>>Estado: Borradores</option>
+              <option value="reported" <?= $statusVal === 'reported' ? 'selected' : '' ?>>Estado: Informados</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="<?= $filterColClass ?>">
+        <div class="input-group flex-nowrap">
+          <span class="input-group-text"><i class="ti ti-scan"></i></span>
+          <div class="flex-grow-1 min-w-0">
+            <select name="modality" class="form-select studies-filter-select" aria-label="Filtrar por modalidad">
+              <option value="ALL" <?= $modalityVal === 'ALL' ? 'selected' : '' ?>>Modalidad: Todas</option>
+              <?php foreach (($availableModalities ?? []) as $mod): ?>
+                <option value="<?= esc($mod, 'attr') ?>" <?= $modalityVal === $mod ? 'selected' : '' ?>>Modalidad: <?= esc($mod) ?></option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="<?= $filterColClass ?>">
         <div class="input-group flex-nowrap">
           <span class="input-group-text"><i class="ti ti-calendar"></i></span>
           <div class="flex-grow-1 min-w-0">
@@ -50,7 +101,7 @@
             <span class="spinner-border spinner-border-sm text-primary d-none" id="studiesSearchSpinner" role="status" aria-label="Buscando..."></span>
           </span>
           <input type="text" id="studiesSearchInput" name="q" value="<?= esc($search ?? '') ?>" class="form-control" placeholder="Buscar por paciente, ID o número de caso..." autocomplete="off">
-          <a href="<?= base_url('studies') ?>" id="studiesSearchClear" class="input-group-text text-muted text-decoration-none <?= (empty($search) && ($datePreset ?? 'all') === 'all') ? 'd-none' : '' ?>" title="Limpiar búsqueda"><i class="ti ti-x"></i></a>
+          <a href="<?= base_url('studies') ?>" id="studiesSearchClear" class="input-group-text text-muted text-decoration-none <?= $hasActiveFilter ? '' : 'd-none' ?>" title="Limpiar filtros"><i class="ti ti-x"></i></a>
         </div>
       </div>
     </form>
@@ -284,7 +335,10 @@
     </div>
 
     <?php
-      $qParam = (! empty($search) ? '&q=' . urlencode((string) $search) : '')
+      $qParam = ($scopeVal !== 'all' ? '&scope=' . urlencode((string) $scopeVal) : '')
+          . ($statusVal !== 'all' ? '&status=' . urlencode((string) $statusVal) : '')
+          . ($modalityVal !== 'ALL' ? '&modality=' . urlencode((string) $modalityVal) : '')
+          . (! empty($search) ? '&q=' . urlencode((string) $search) : '')
           . (($datePreset ?? 'all') !== 'all' ? '&date_preset=' . urlencode((string) $datePreset) : '')
           . (($datePreset ?? 'all') === 'custom' && ! empty($dateFrom) ? '&date_from=' . urlencode((string) $dateFrom) : '')
           . (($datePreset ?? 'all') === 'custom' && ! empty($dateTo) ? '&date_to=' . urlencode((string) $dateTo) : '');
@@ -324,16 +378,33 @@
 
     function runSearch() {
       if (!form || !input || !results) return;
+      var params = new URLSearchParams(new FormData(form));
       var q = input.value.trim();
       var preset = datePresetSelect ? datePresetSelect.value : 'all';
-      var fromVal = (preset === 'custom' && dateFromInput) ? dateFromInput.value : '';
-      var toVal = (preset === 'custom' && dateToInput) ? dateToInput.value : '';
-      if (clearBtn) clearBtn.classList.toggle('d-none', q === '' && preset === 'all');
-      var params = new URLSearchParams();
-      if (q !== '') params.set('q', q);
-      if (preset !== 'all') params.set('date_preset', preset);
-      if (fromVal !== '') params.set('date_from', fromVal);
-      if (toVal !== '') params.set('date_to', toVal);
+      var scopeVal = params.get('scope') || 'all';
+      var statusVal = params.get('status') || 'all';
+      var modalityVal = params.get('modality') || 'ALL';
+
+      if (q === '') params.delete('q'); else params.set('q', q);
+      if (scopeVal === 'all') params.delete('scope');
+      if (statusVal === 'all') params.delete('status');
+      if (modalityVal === 'ALL') params.delete('modality');
+      if (preset === 'all') {
+        params.delete('date_preset');
+      }
+      if (preset !== 'custom') {
+        params.delete('date_from');
+        params.delete('date_to');
+      } else {
+        if (!params.get('date_from')) params.delete('date_from');
+        if (!params.get('date_to')) params.delete('date_to');
+      }
+
+      if (clearBtn) {
+        var hasFilter = q !== '' || preset !== 'all' || scopeVal !== 'all' || statusVal !== 'all' || modalityVal !== 'ALL';
+        clearBtn.classList.toggle('d-none', !hasFilter);
+      }
+
       var qs = params.toString();
       var url = form.action + (qs !== '' ? '?' + qs : '');
       if (controller) controller.abort();
@@ -364,6 +435,15 @@
         clearTimeout(timer);
         runSearch();
       });
+      if (window.jQuery) {
+        window.jQuery(form).on('change', '.studies-filter-select', function() {
+          runSearch();
+        });
+      } else {
+        form.querySelectorAll('.studies-filter-select').forEach(function(sel) {
+          sel.addEventListener('change', runSearch);
+        });
+      }
       if (datePresetSelect) {
         function handlePresetChange() {
           var isCustom = datePresetSelect.value === 'custom';

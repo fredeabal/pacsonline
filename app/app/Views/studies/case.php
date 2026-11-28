@@ -203,15 +203,24 @@
   $hasDraftReport     = ! empty($report) && ($report['status'] ?? '') !== 'reported' && $currentUser?->can('reports.review');
   $showReportRow      = $hasPublishedReport || $hasDraftReport;
   $dicomDocsList      = $dicomDocs ?? [];
+  $canDeleteReport    = $currentUser !== null && (
+      $currentUser->can('studies.delete')
+      || ($currentUser->can('reports.review') && (int) ($report['doctor_user_id'] ?? 0) === (int) $currentUser->id)
+  );
+  $canImportToReport  = $currentUser !== null
+      && $currentUser->can('reports.review')
+      && user_can_modify_report($currentUser, $report ?? null, $study ?? null);
+  $hasExistingReport  = ! empty($report);
 ?>
 <div class="card mb-4">
-  <div class="card-header bg-primary-subtle d-flex justify-content-between align-items-center">
+  <div class="card-header bg-primary-subtle d-flex flex-wrap justify-content-between align-items-center gap-2">
     <h5 class="mb-0 text-primary fw-semibold">Documentos clínicos (Informes / Analíticas)</h5>
     <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2"><?= count($attachments) + count($dicomDocsList) + ($showReportRow ? 1 : 0) ?> archivos</span>
   </div>
 
   <div class="card-body">
-    <div class="border rounded-1 table-responsive" style="min-height: auto;">
+    <!-- Vista Escritorio -->
+    <div class="border rounded-1 table-responsive d-none d-md-block" style="min-height: auto;">
       <table class="table text-nowrap mb-0 align-middle table-hover">
         <thead>
           <tr>
@@ -265,12 +274,6 @@
                         </a>
                       </li>
                     <?php endif; ?>
-                    <?php
-                      $canDeleteReport = $currentUser !== null && (
-                          $currentUser->can('studies.delete')
-                          || ($currentUser->can('reports.review') && (int) ($report['doctor_user_id'] ?? 0) === (int) $currentUser->id)
-                      );
-                    ?>
                     <?php if ($canDeleteReport): ?>
                       <li><hr class="dropdown-divider"></li>
                       <li>
@@ -288,12 +291,6 @@
               </td>
             </tr>
             <?php endif; ?>
-            <?php
-              $canImportToReport = $currentUser !== null
-                  && $currentUser->can('reports.review')
-                  && user_can_modify_report($currentUser, $report ?? null, $study ?? null);
-              $hasExistingReport = ! empty($report);
-            ?>
             <?php foreach ($dicomDocsList as $doc):
               $docUrl = base_url('studies/dicom-doc/' . urlencode($studyUid) . '/' . urlencode((string) $doc['instance_id']));
             ?>
@@ -391,6 +388,177 @@
           <?php endif; ?>
         </tbody>
       </table>
+    </div>
+
+    <!-- Vista Móvil (Cards) -->
+    <div class="d-block d-md-none" id="clinicalDocsCards">
+      <?php if (! $showReportRow && empty($attachments) && empty($dicomDocsList)): ?>
+        <div class="text-center py-4 text-muted">
+          <i class="ti ti-paperclip d-block mb-2 text-muted opacity-75 fs-2-5rem"></i>
+          <span>No hay documentos clínicos adjuntos en este caso.</span>
+        </div>
+      <?php else: ?>
+        <?php if ($showReportRow): ?>
+        <div class="card border shadow-sm mb-3 mobile-card-item cursor-pointer" onclick="window.open('<?= base_url('reports/pdf/' . urlencode($studyUid)) ?>', '_blank')">
+          <div class="card-body p-3">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+              <div class="min-w-0">
+                <strong class="d-block fw-semibold text-body text-break">
+                  <i class="ti ti-file-text text-primary me-1"></i><?= $hasPublishedReport ? 'Informe_Medico_Oficial.pdf' : 'Informe_Medico_Borrador.pdf' ?>
+                </strong>
+                <span class="text-muted small">
+                  <?= esc(format_date($report['reported_at'] ?? ($report['updated_at'] ?? null))) ?> · <?= $hasPublishedReport ? 'Oficial' : 'En revisión' ?>
+                </span>
+              </div>
+              <div class="dropdown dropstart" onclick="event.stopPropagation();">
+                <button type="button" class="btn btn-link text-muted p-1 d-inline-block border-0 shadow-none text-decoration-none" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Acciones">
+                  <i class="ti ti-dots-vertical fs-6"></i>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                  <li>
+                    <a class="dropdown-item d-flex align-items-center gap-2" href="<?= base_url('reports/pdf/' . urlencode($studyUid)) ?>" target="_blank">
+                      <i class="ti ti-eye fs-5"></i> <?= $hasPublishedReport ? 'Ver / Descargar PDF' : 'Vista previa PDF' ?>
+                    </a>
+                  </li>
+                  <?php if ($currentUser?->can('reports.review')): ?>
+                    <li>
+                      <a class="dropdown-item d-flex align-items-center gap-2" href="<?= base_url('reports/edit/' . urlencode($studyUid)) ?>">
+                        <i class="ti ti-edit fs-5"></i> <?= $hasPublishedReport ? 'Editar informe' : 'Editar borrador' ?>
+                      </a>
+                    </li>
+                  <?php endif; ?>
+                  <?php if ($canDeleteReport): ?>
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                      <form action="<?= base_url('reports/delete/' . urlencode($studyUid)) ?>" method="post" class="delete-attachment-form" data-confirm-title="¿Eliminar informe médico?">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="return_to" value="case">
+                        <button type="submit" class="dropdown-item d-flex align-items-center gap-2 text-danger">
+                          <i class="ti ti-trash fs-5"></i> Eliminar
+                        </button>
+                      </form>
+                    </li>
+                  <?php endif; ?>
+                </ul>
+              </div>
+            </div>
+            <div class="d-flex flex-wrap gap-1">
+              <?php if ($hasPublishedReport): ?>
+                <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2 fw-semibold">PDF</span>
+              <?php else: ?>
+                <span class="badge bg-warning-subtle text-warning border border-warning-subtle fs-2 fw-semibold">Borrador</span>
+              <?php endif; ?>
+            </div>
+          </div>
+        </div>
+        <?php endif; ?>
+
+        <?php foreach ($dicomDocsList as $doc):
+          $docUrl = base_url('studies/dicom-doc/' . urlencode($studyUid) . '/' . urlencode((string) $doc['instance_id']));
+        ?>
+        <div class="card border shadow-sm mb-3 mobile-card-item cursor-pointer" onclick="window.open('<?= $docUrl ?>', '_blank')">
+          <div class="card-body p-3">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+              <div class="min-w-0">
+                <strong class="d-block fw-semibold text-body text-break">
+                  <i class="ti ti-file-text text-primary me-1"></i><?= esc($doc['title'] ?? 'Informe_DICOM.pdf') ?>
+                </strong>
+                <span class="text-muted small">
+                  <?= esc(format_date($doc['date'] ?? null)) ?> · <?= ! empty($doc['size']) ? number_format(((int) $doc['size']) / 1024, 1) . ' KB' : 'DICOM' ?>
+                </span>
+              </div>
+              <div class="dropdown dropstart" onclick="event.stopPropagation();">
+                <button type="button" class="btn btn-link text-muted p-1 d-inline-block border-0 shadow-none text-decoration-none" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Acciones">
+                  <i class="ti ti-dots-vertical fs-6"></i>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                  <li>
+                    <a class="dropdown-item d-flex align-items-center gap-2" href="<?= $docUrl ?>" target="_blank">
+                      <i class="ti ti-eye fs-5"></i> Ver / Descargar PDF
+                    </a>
+                  </li>
+                  <?php if ($canImportToReport): ?>
+                    <li>
+                      <form action="<?= base_url('reports/import-pdf/' . urlencode($studyUid)) ?>" method="post" class="import-pdf-form" data-has-report="<?= $hasExistingReport ? '1' : '0' ?>">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="source" value="dicom">
+                        <input type="hidden" name="instance_id" value="<?= esc((string) $doc['instance_id'], 'attr') ?>">
+                        <button type="submit" class="dropdown-item d-flex align-items-center gap-2 text-primary">
+                          <i class="ti ti-file-import fs-5"></i> Importar al informe
+                        </button>
+                      </form>
+                    </li>
+                  <?php endif; ?>
+                </ul>
+              </div>
+            </div>
+            <div class="d-flex flex-wrap gap-1">
+              <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2 fw-semibold">PDF</span>
+            </div>
+          </div>
+        </div>
+        <?php endforeach; ?>
+
+        <?php foreach ($attachments as $att):
+          $attExt = strtoupper((string) pathinfo((string) ($att['original_name'] ?? ''), PATHINFO_EXTENSION));
+          if ($attExt === '') {
+              $attExt = 'ARCHIVO';
+          }
+        ?>
+        <div class="card border shadow-sm mb-3 mobile-card-item cursor-pointer" onclick="window.open('<?= base_url('studies/attachment/' . (int) $att['id']) ?>', '_blank')">
+          <div class="card-body p-3">
+            <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+              <div class="min-w-0">
+                <strong class="d-block fw-semibold text-body text-break">
+                  <i class="ti ti-file-text text-primary me-1"></i><?= esc($att['original_name']) ?>
+                </strong>
+                <span class="text-muted small">
+                  <?= esc(format_date($att['created_at'] ?? null)) ?> · <?= number_format(((int) $att['file_size']) / 1024, 1) ?> KB
+                </span>
+              </div>
+              <div class="dropdown dropstart" onclick="event.stopPropagation();">
+                <button type="button" class="btn btn-link text-muted p-1 d-inline-block border-0 shadow-none text-decoration-none" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" aria-label="Acciones">
+                  <i class="ti ti-dots-vertical fs-6"></i>
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                  <li>
+                    <a class="dropdown-item d-flex align-items-center gap-2" href="<?= base_url('studies/attachment/' . (int) $att['id']) ?>" target="_blank">
+                      <i class="ti ti-eye fs-5"></i> Ver / Descargar
+                    </a>
+                  </li>
+                  <?php if ($canImportToReport && $attExt === 'PDF'): ?>
+                    <li>
+                      <form action="<?= base_url('reports/import-pdf/' . urlencode($studyUid)) ?>" method="post" class="import-pdf-form" data-has-report="<?= $hasExistingReport ? '1' : '0' ?>">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="source" value="attachment">
+                        <input type="hidden" name="attachment_id" value="<?= (int) $att['id'] ?>">
+                        <button type="submit" class="dropdown-item d-flex align-items-center gap-2 text-primary">
+                          <i class="ti ti-file-import fs-5"></i> Importar al informe
+                        </button>
+                      </form>
+                    </li>
+                  <?php endif; ?>
+                  <?php if ($currentUser?->can('studies.delete') || ($currentUser?->can('reports.review') && (int) ($att['uploaded_by_user_id'] ?? 0) === (int) auth()->id())): ?>
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                      <form action="<?= base_url('studies/attachment/' . (int) $att['id'] . '/delete') ?>" method="post" class="delete-attachment-form">
+                        <?= csrf_field() ?>
+                        <button type="submit" class="dropdown-item d-flex align-items-center gap-2 text-danger">
+                          <i class="ti ti-trash fs-5"></i> Eliminar
+                        </button>
+                      </form>
+                    </li>
+                  <?php endif; ?>
+                </ul>
+              </div>
+            </div>
+            <div class="d-flex flex-wrap gap-1">
+              <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2 fw-semibold"><?= esc($attExt) ?></span>
+            </div>
+          </div>
+        </div>
+        <?php endforeach; ?>
+      <?php endif; ?>
     </div>
   </div>
 </div>

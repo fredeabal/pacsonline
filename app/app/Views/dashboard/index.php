@@ -320,7 +320,7 @@
 <script>
 (function () {
   const METRICS_URL = <?= json_encode(base_url('dashboard/metrics')) ?>;
-  const REFRESH_INTERVAL_MS = 15000;
+  const REFRESH_INTERVAL_MS = 5000;
   const intFmt = new Intl.NumberFormat('es-ES');
   const dec1Fmt = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const dec2Fmt = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -453,7 +453,7 @@
 
   setInterval(refreshMetrics, REFRESH_INTERVAL_MS);
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && Date.now() - lastFetchAt >= 10000) {
+    if (!document.hidden && Date.now() - lastFetchAt >= 5000) {
       refreshMetrics();
     }
   });

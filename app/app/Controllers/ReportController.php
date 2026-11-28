@@ -243,8 +243,11 @@ class ReportController extends BaseController
         $modalities = array_keys($availableModalities);
         sort($modalities);
 
+        $isDraftsView = ($filter === 'in_review');
+
         return view('reports/index', [
-            'title'               => 'Informar Estudios | PACSLine',
+            'title'               => $isDraftsView ? 'Borradores | PACSLine' : 'Informar Estudios | PACSLine',
+            'isDraftsView'        => $isDraftsView,
             'rows'                => $rows,
             'filter'              => $filter,
             'scope'               => $scope,

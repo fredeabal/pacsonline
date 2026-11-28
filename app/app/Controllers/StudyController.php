@@ -39,11 +39,24 @@ class StudyController extends BaseController
         $user           = auth()->user();
         $scopedCenterId = user_center_id($user);
         $canViewAll     = $scopedCenterId === null && ($user?->can('studies.view_all') ?? false);
-        $userId         = auth()->id();
+        $canReview      = $user?->can('reports.review') ?? false;
+        $userId         = (int) auth()->id();
 
-        $perPage  = 25;
-        $page     = max(1, (int) ($this->request->getGet('page') ?? 1));
-        $search     = trim((string) ($this->request->getGet('q') ?? ''));
+        $perPage        = 25;
+        $page           = max(1, (int) ($this->request->getGet('page') ?? 1));
+        $search         = trim((string) ($this->request->getGet('q') ?? ''));
+        $scope          = $canReview ? (string) ($this->request->getGet('scope') ?? 'all') : 'all';
+        if (! in_array($scope, ['all', 'mine'], true)) {
+            $scope = 'all';
+        }
+        $statusFilter   = (string) ($this->request->getGet('status') ?? 'all');
+        if (! in_array($statusFilter, ['all', 'pending', 'in_review', 'reported'], true)) {
+            $statusFilter = 'all';
+        }
+        $modalityFilter = strtoupper(trim((string) ($this->request->getGet('modality') ?? 'ALL')));
+        if ($modalityFilter === '') {
+            $modalityFilter = 'ALL';
+        }
         $dateFilter = resolve_date_filter(
             $this->request->getGet('date_preset'),
             $this->request->getGet('date_from'),
@@ -58,57 +71,154 @@ class StudyController extends BaseController
         $hasNext      = false;
         $totalStudies = null;
 
-        if ($canViewAll) {
+        if ($canViewAll && in_array($statusFilter, ['in_review', 'reported'], true)) {
+            $targetStatuses = $statusFilter === 'in_review' ? ['in_review', 'draft'] : ['reported'];
+            $reportRows     = $reportModel
+                ->whereIn('status', $targetStatuses)
+                ->orderBy('updated_at', 'DESC')
+                ->orderBy('id', 'DESC')
+                ->findAll();
+
+            $matchingUids = array_values(array_unique(array_filter(array_map(
+                static fn (array $r): string => trim((string) ($r['study_instance_uid'] ?? '')),
+                $reportRows
+            ))));
+
+            $matchingRecords = $matchingUids !== [] ? $studyModel->mapByStudyUids($matchingUids) : [];
+            $filteredUids    = [];
+            foreach ($matchingUids as $mUid) {
+                $rec = $matchingRecords[$mUid] ?? null;
+                if ($scope === 'mine' && (int) ($rec['assigned_doctor_id'] ?? 0) !== $userId) {
+                    continue;
+                }
+                if ($modalityFilter !== 'ALL' && ! empty($rec['modality']) && strtoupper((string) $rec['modality']) !== $modalityFilter) {
+                    continue;
+                }
+                if ($dateFrom !== '' && ! empty($rec['study_date']) && (string) $rec['study_date'] < str_replace('-', '', $dateFrom)) {
+                    continue;
+                }
+                if ($dateTo !== '' && ! empty($rec['study_date']) && (string) $rec['study_date'] > str_replace('-', '', $dateTo)) {
+                    continue;
+                }
+                if ($search !== '' && $rec !== null) {
+                    $haystack = mb_strtolower(
+                        ((string) ($rec['patient_name'] ?? '')) . ' '
+                        . ((string) ($rec['study_description'] ?? '')) . ' '
+                        . $mUid
+                    );
+                    if (! str_contains($haystack, mb_strtolower($search))) {
+                        continue;
+                    }
+                }
+                $filteredUids[] = $mUid;
+            }
+
+            $totalStudies = ($modalityFilter === 'ALL') ? count($filteredUids) : null;
+            $pageUids     = array_slice($filteredUids, $offset, $perPage + 1);
+            $hasNext      = count($pageUids) > $perPage;
+            if ($hasNext) {
+                $pageUids = array_slice($pageUids, 0, $perPage);
+            }
+
+            foreach ($pageUids as $mUid) {
+                $rec   = $matchingRecords[$mUid] ?? null;
+                $oid   = trim((string) ($rec['orthanc_id'] ?? ''));
+                $found = $oid !== '' ? $orthanc->getStudy($oid) : null;
+                if ($found === null) {
+                    $found = $orthanc->findStudyByUid($mUid);
+                }
+                if ($found !== null) {
+                    $rawStudies[] = $found;
+                }
+            }
+        } elseif ($canViewAll) {
             $baseQuery = [];
             $dateRange = build_dicom_date_range($dateFrom, $dateTo);
             if ($dateRange !== null) {
                 $baseQuery['StudyDate'] = $dateRange;
             }
+            if ($modalityFilter !== 'ALL') {
+                $baseQuery['ModalitiesInStudy'] = $modalityFilter;
+            }
             $fetched      = $orthanc->searchStudiesPage($offset, $perPage + 1, $search, $baseQuery);
             $hasNext      = count($fetched) > $perPage;
             $rawStudies   = $hasNext ? array_slice($fetched, 0, $perPage) : $fetched;
-            $totalStudies = ($search === '' && $dateRange === null) ? $orthanc->countStudies() : null;
+            $totalStudies = ($search === '' && $dateRange === null && $scope === 'all' && $statusFilter === 'all' && $modalityFilter === 'ALL')
+                ? $orthanc->countStudies()
+                : null;
         } else {
-            $applyLocalFilters = static function (StudyModel $model) use ($scopedCenterId, $userId, $dateFrom, $dateTo, $search): StudyModel {
-                if ($scopedCenterId !== null) {
-                    $model->where('center_id', $scopedCenterId);
-                } else {
-                    $model->where('owner_user_id', $userId);
-                }
-
-                if ($dateFrom !== '') {
-                    $model->where('study_date >=', str_replace('-', '', $dateFrom));
-                }
-                if ($dateTo !== '') {
-                    $model->where('study_date <=', str_replace('-', '', $dateTo));
-                }
-                if ($search !== '') {
-                    $model->groupStart()
-                        ->like('patient_name', $search, 'both', null, true)
-                        ->orLike('study_description', $search, 'both', null, true)
-                        ->orLike('study_instance_uid', $search, 'both', null, true)
-                        ->groupEnd();
-                }
-
-                return $model;
-            };
-
-            if ($scopedCenterId !== null) {
-                $totalStudies = (int) $applyLocalFilters(model(StudyModel::class))->countAllResults();
+            $statusUidsFilter = null;
+            $excludeStatusUids = [];
+            if ($statusFilter === 'in_review') {
+                $rRows            = $reportModel->select('study_instance_uid')->whereIn('status', ['in_review', 'draft'])->findAll();
+                $statusUidsFilter = array_values(array_unique(array_filter(array_column($rRows, 'study_instance_uid'))));
+            } elseif ($statusFilter === 'reported') {
+                $rRows            = $reportModel->select('study_instance_uid')->where('status', 'reported')->findAll();
+                $statusUidsFilter = array_values(array_unique(array_filter(array_column($rRows, 'study_instance_uid'))));
+            } elseif ($statusFilter === 'pending') {
+                $rRows             = $reportModel->select('study_instance_uid')->whereIn('status', ['in_review', 'draft', 'reported'])->findAll();
+                $excludeStatusUids = array_values(array_unique(array_filter(array_column($rRows, 'study_instance_uid'))));
             }
 
-            $listQuery = $applyLocalFilters(model(StudyModel::class));
-            if ($scopedCenterId !== null) {
-                $listQuery->orderBy('study_date', 'DESC')->orderBy('id', 'DESC');
+            if ($statusUidsFilter === []) {
+                $totalStudies = 0;
+                $ownedRows    = [];
+                $hasNext      = false;
             } else {
-                $listQuery->orderBy('id', 'DESC');
+                $applyLocalFilters = static function (StudyModel $model) use ($scopedCenterId, $userId, $scope, $modalityFilter, $dateFrom, $dateTo, $search, $statusUidsFilter, $excludeStatusUids): StudyModel {
+                    if ($scopedCenterId !== null) {
+                        $model->where('center_id', $scopedCenterId);
+                    } else {
+                        $model->where('owner_user_id', $userId);
+                    }
+
+                    if ($scope === 'mine') {
+                        $model->where('assigned_doctor_id', $userId);
+                    }
+                    if ($modalityFilter !== 'ALL') {
+                        $model->where('modality', $modalityFilter);
+                    }
+                    if ($statusUidsFilter !== null) {
+                        $model->whereIn('study_instance_uid', $statusUidsFilter);
+                    }
+                    if ($excludeStatusUids !== []) {
+                        $model->whereNotIn('study_instance_uid', $excludeStatusUids);
+                    }
+                    if ($dateFrom !== '') {
+                        $model->where('study_date >=', str_replace('-', '', $dateFrom));
+                    }
+                    if ($dateTo !== '') {
+                        $model->where('study_date <=', str_replace('-', '', $dateTo));
+                    }
+                    if ($search !== '') {
+                        $model->groupStart()
+                            ->like('patient_name', $search, 'both', null, true)
+                            ->orLike('study_description', $search, 'both', null, true)
+                            ->orLike('study_instance_uid', $search, 'both', null, true)
+                            ->groupEnd();
+                    }
+
+                    return $model;
+                };
+
+                if ($scopedCenterId !== null) {
+                    $totalStudies = (int) $applyLocalFilters(model(StudyModel::class))->countAllResults();
+                }
+
+                $listQuery = $applyLocalFilters(model(StudyModel::class));
+                if ($scopedCenterId !== null) {
+                    $listQuery->orderBy('study_date', 'DESC')->orderBy('id', 'DESC');
+                } else {
+                    $listQuery->orderBy('id', 'DESC');
+                }
+
+                $ownedRows = $listQuery->findAll($perPage + 1, $offset);
+                $hasNext   = count($ownedRows) > $perPage;
+                if ($hasNext) {
+                    $ownedRows = array_slice($ownedRows, 0, $perPage);
+                }
             }
 
-            $ownedRows = $listQuery->findAll($perPage + 1, $offset);
-            $hasNext   = count($ownedRows) > $perPage;
-            if ($hasNext) {
-                $ownedRows = array_slice($ownedRows, 0, $perPage);
-            }
             foreach ($ownedRows as $row) {
                 $orthancId = trim((string) ($row['orthanc_id'] ?? ''));
                 $found     = $orthancId !== '' ? $orthanc->getStudy($orthancId) : null;
@@ -135,32 +245,63 @@ class StudyController extends BaseController
         $reportsByUid      = $reportModel->mapByStudyUids($uids);
         $patientLinksByUid = $patientLinkModel->countActiveByStudyUids($uids);
 
-        $studies = [];
+        $availableModalities = ['MR' => true, 'CT' => true, 'CR' => true, 'DX' => true, 'US' => true, 'SC' => true];
+        $studies             = [];
         foreach ($rawStudies as $study) {
             $uid = $study['MainDicomTags']['StudyInstanceUID'] ?? '';
             if ($uid === '') {
                 continue;
             }
 
-            $record                         = $recordsByUid[$uid] ?? null;
-            $study                          = merge_local_study_metadata($study, $record);
+            $modality                       = extract_study_modality($study);
+            $availableModalities[$modality] = true;
+
+            $record = $recordsByUid[$uid] ?? null;
+            $study  = merge_local_study_metadata($study, $record);
+
+            if ($scope === 'mine' && (int) ($record['assigned_doctor_id'] ?? 0) !== $userId) {
+                continue;
+            }
+
+            $report    = $reportsByUid[$uid] ?? null;
+            $repStatus = $report['status'] ?? 'pending';
+            if ($repStatus === 'draft') {
+                $repStatus = 'in_review';
+            }
+
+            if ($statusFilter !== 'all' && $repStatus !== $statusFilter) {
+                continue;
+            }
+
+            if ($modalityFilter !== 'ALL' && $modality !== $modalityFilter) {
+                continue;
+            }
+
             $study['_active_patient_links'] = $patientLinksByUid[$uid] ?? 0;
             $study['_record']               = $record;
-            $study['_report']        = $reportsByUid[$uid] ?? null;
-            $studies[]               = $study;
+            $study['_report']               = $report;
+            $studies[]                      = $study;
         }
 
+        $modalities = array_keys($availableModalities);
+        sort($modalities);
+
         return view('studies/index', [
-            'title'        => 'Estudios DICOM | PACSLine',
-            'studies'      => $studies,
-            'page'         => $page,
-            'perPage'      => $perPage,
-            'hasNext'      => $hasNext,
-            'totalStudies' => $totalStudies,
-            'search'       => $search,
-            'datePreset'   => $datePreset,
-            'dateFrom'     => $dateFrom,
-            'dateTo'       => $dateTo,
+            'title'               => 'Estudios DICOM | PACSLine',
+            'studies'             => $studies,
+            'page'                => $page,
+            'perPage'             => $perPage,
+            'hasNext'             => $hasNext,
+            'totalStudies'        => $totalStudies,
+            'search'              => $search,
+            'scope'               => $scope,
+            'statusFilter'        => $statusFilter,
+            'modalityFilter'      => $modalityFilter,
+            'availableModalities' => $modalities,
+            'canFilterScope'      => $canReview,
+            'datePreset'          => $datePreset,
+            'dateFrom'            => $dateFrom,
+            'dateTo'              => $dateTo,
         ]);
     }
 

@@ -1,12 +1,19 @@
 <?= view('template/header') ?>
 
+<?php
+  $isDraftsView = ! empty($isDraftsView);
+  $emptyMsg     = $isDraftsView ? 'No hay borradores pendientes.' : 'No hay estudios en esta bandeja.';
+?>
 <div class="card">
   <div class="card-header bg-primary-subtle d-flex justify-content-between align-items-center">
-    <h5 class="mb-0 text-primary fw-semibold">Worklist de informes médicos</h5>
+    <h5 class="mb-0 text-primary fw-semibold"><?= $isDraftsView ? 'Borradores de informes médicos' : 'Worklist de informes médicos' ?></h5>
   </div>
 
   <div class="card-body">
     <form id="worklistFilterForm" method="get" action="<?= base_url('reports') ?>" class="row g-2 mb-3">
+      <?php if ($isDraftsView): ?>
+        <input type="hidden" name="status" value="in_review">
+      <?php else: ?>
       <div class="col-12 col-sm-6 col-lg-3">
         <div class="input-group flex-nowrap">
           <span class="input-group-text"><i class="ti ti-user-check"></i></span>
@@ -75,6 +82,7 @@
           </div>
         </div>
       </div>
+      <?php endif; ?>
       <div class="col-12">
         <div class="input-group">
           <span class="input-group-text" id="reportsSearchIconWrap">
@@ -82,7 +90,7 @@
             <span class="spinner-border spinner-border-sm text-primary d-none" id="reportsSearchSpinner" role="status" aria-label="Buscando..."></span>
           </span>
           <input type="text" id="reportsSearchInput" name="q" value="<?= esc($search ?? '') ?>" class="form-control" placeholder="Buscar por paciente o ID..." autocomplete="off">
-          <a href="<?= base_url('reports') ?>" id="reportsSearchClear" class="input-group-text text-muted text-decoration-none <?= (empty($search) && ($datePreset ?? 'all') === 'all') ? 'd-none' : '' ?>" title="Limpiar búsqueda"><i class="ti ti-x"></i></a>
+          <a href="<?= $isDraftsView ? base_url('reports?status=in_review') : base_url('reports') ?>" id="reportsSearchClear" class="input-group-text text-muted text-decoration-none <?= (empty($search) && ($isDraftsView || ($datePreset ?? 'all') === 'all')) ? 'd-none' : '' ?>" title="Limpiar búsqueda"><i class="ti ti-x"></i></a>
         </div>
       </div>
     </form>
@@ -108,7 +116,7 @@
               <td colspan="7" class="text-center py-4 text-muted">
                 <div class="py-3">
                   <i class="ti ti-stethoscope d-block mb-2 text-muted opacity-75 fs-2-5rem"></i>
-                  <span>No hay estudios en esta bandeja.</span>
+                  <span><?= esc($emptyMsg) ?></span>
                 </div>
               </td>
             </tr>
@@ -195,7 +203,7 @@
       <?php if (empty($rows)): ?>
         <div class="text-center py-4 text-muted">
           <i class="ti ti-stethoscope d-block mb-2 text-muted opacity-75 fs-2-5rem"></i>
-          <span>No hay estudios en esta bandeja.</span>
+          <span><?= esc($emptyMsg) ?></span>
         </div>
       <?php else: ?>
         <?php foreach ($rows as $row):

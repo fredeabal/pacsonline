@@ -171,7 +171,7 @@
                 <i class="ti ti-message me-1"></i> Resumen Paciente
               </button>
               <button type="button" class="btn btn-sm btn-outline-primary flex-fill flex-md-grow-0 ai-assist-btn" data-ai-action="format">
-                <i class="ti ti-list-details me-1"></i> Ordenar
+                <i class="ti ti-list-details me-1"></i> Ordenar Informe
               </button>
             </div>
           <?php endif; ?>

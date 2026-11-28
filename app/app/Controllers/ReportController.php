@@ -71,21 +71,38 @@ class ReportController extends BaseController
         }
 
         if ($filter === 'in_review') {
-            $draftRows = $reportModel
+            $isSupervisor = auth()->user()?->can('users.manage') ?? false;
+            $draftRows    = $reportModel
                 ->whereIn('status', ['in_review', 'draft'])
                 ->orderBy('updated_at', 'DESC')
                 ->orderBy('id', 'DESC')
                 ->findAll();
 
-            $draftUids = array_values(array_unique(array_filter(array_map(
-                static fn (array $r): string => trim((string) ($r['study_instance_uid'] ?? '')),
-                $draftRows
-            ))));
+            $draftReportsByUid = [];
+            $draftUids         = [];
+            foreach ($draftRows as $r) {
+                $dUid = trim((string) ($r['study_instance_uid'] ?? ''));
+                if ($dUid === '' || isset($draftReportsByUid[$dUid])) {
+                    continue;
+                }
+                $draftReportsByUid[$dUid] = $r;
+                $draftUids[]              = $dUid;
+            }
 
             $draftRecords = $draftUids !== [] ? $studyModel->mapByStudyUids($draftUids) : [];
             $filteredUids = [];
             foreach ($draftUids as $dUid) {
                 $rec = $draftRecords[$dUid] ?? null;
+                $rep = $draftReportsByUid[$dUid] ?? null;
+                if (! $isSupervisor) {
+                    $isOwnDraft = (int) ($rep['doctor_user_id'] ?? 0) === $userId
+                        || (int) ($rep['created_by_user_id'] ?? 0) === $userId
+                        || (int) ($rep['updated_by_user_id'] ?? 0) === $userId;
+                    $isAssignedToMe = (int) ($rec['assigned_doctor_id'] ?? 0) === $userId;
+                    if (! $isOwnDraft && ! $isAssignedToMe) {
+                        continue;
+                    }
+                }
                 if ($scopedCenterId !== null && (int) ($rec['center_id'] ?? 0) !== $scopedCenterId) {
                     continue;
                 }
@@ -503,6 +520,63 @@ class ReportController extends BaseController
         return $this->response
             ->setHeader('Content-Type', 'application/pdf')
             ->setHeader('Content-Disposition', 'inline; filename="informe-' . preg_replace('/[^a-zA-Z0-9._-]/', '_', $studyUid) . '.pdf"')
+            ->setBody($pdfBytes);
+    }
+
+    /////////////////////////////////////////////////////////////////////////////
+    // Genera una vista previa PDF con el contenido actual del editor sin      //
+    // guardar cambios en base de datos.                                       //
+    /////////////////////////////////////////////////////////////////////////////
+    public function preview(string $studyUid): ResponseInterface
+    {
+        $user = auth()->user();
+        if ($user === null || ! $user->can('reports.review')) {
+            return $this->response
+                ->setStatusCode(403)
+                ->setHeader('X-CSRF-Hash', csrf_hash())
+                ->setJSON(['error' => 'Sin permiso para previsualizar informes.', 'csrf_hash' => csrf_hash()]);
+        }
+
+        $study  = model(StudyModel::class)->findByStudyUid($studyUid);
+        $report = model(MedicalReportModel::class)->findByStudyUid($studyUid);
+
+        if (user_center_id($user) !== null && ! user_can_access_study($user, $study)) {
+            return $this->response
+                ->setStatusCode(403)
+                ->setHeader('X-CSRF-Hash', csrf_hash())
+                ->setJSON(['error' => 'Sin permiso para previsualizar informes de otro centro.', 'csrf_hash' => csrf_hash()]);
+        }
+
+        $clinicalHistory = trim((string) ($this->request->getPost('clinical_history') ?? ''));
+        $findings        = sanitize_report_html((string) ($this->request->getPost('findings') ?? ''));
+        $impression      = sanitize_report_html((string) ($this->request->getPost('impression') ?? ''));
+
+        if (mb_strlen(report_plain_text($findings)) < 5 && mb_strlen(report_plain_text($impression)) < 3 && $clinicalHistory === '') {
+            return $this->response
+                ->setStatusCode(422)
+                ->setHeader('X-CSRF-Hash', csrf_hash())
+                ->setJSON(['error' => 'Escribe algo de contenido en el informe para generar la vista previa.', 'csrf_hash' => csrf_hash()]);
+        }
+
+        $previewReport = [
+            'study_instance_uid' => $studyUid,
+            'doctor_user_id'     => $report['doctor_user_id'] ?? null,
+            'created_by_user_id' => $report['created_by_user_id'] ?? (int) $user->id,
+            'updated_by_user_id' => (int) $user->id,
+            'status'             => ($report['status'] ?? '') === 'reported' ? 'reported' : 'in_review',
+            'clinical_history'   => $clinicalHistory,
+            'findings'           => $findings,
+            'impression'         => $impression,
+            'reported_at'        => $report['reported_at'] ?? null,
+            'updated_at'         => date('Y-m-d H:i:s'),
+        ];
+
+        $pdfBytes = (new ReportPdfService())->renderBytes($studyUid, $study, $previewReport);
+
+        return $this->response
+            ->setHeader('Content-Type', 'application/pdf')
+            ->setHeader('Content-Disposition', 'inline; filename="vista-previa-' . preg_replace('/[^a-zA-Z0-9._-]/', '_', $studyUid) . '.pdf"')
+            ->setHeader('X-CSRF-Hash', csrf_hash())
             ->setBody($pdfBytes);
     }
 

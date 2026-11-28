@@ -77,6 +77,7 @@ $routes->group('', ['filter' => 'session'], static function ($routes) {
     $routes->post('reports/transcribe', [ReportController::class, 'transcribe']);
     $routes->post('reports/ai-assist', [ReportController::class, 'aiAssist']);
     $routes->post('reports/import-pdf/(:segment)', [ReportController::class, 'importPdf']);
+    $routes->post('reports/preview/(:segment)', [ReportController::class, 'preview']);
     $routes->get('reports/pdf/(:segment)', [ReportController::class, 'pdf']);
 
     // Plantillas personales por médico

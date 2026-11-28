@@ -44,13 +44,21 @@
               <?php
                 $hasDraftReports = false;
                 try {
-                    $draftQuery     = model(\App\Models\MedicalReportModel::class)
+                    $draftQuery = model(\App\Models\MedicalReportModel::class)
                         ->select('medical_reports.id')
+                        ->join('studies', 'studies.study_instance_uid = medical_reports.study_instance_uid', 'left')
                         ->whereIn('medical_reports.status', ['in_review', 'draft']);
                     $scopedCenterId = user_center_id($user);
                     if ($scopedCenterId !== null) {
-                        $draftQuery->join('studies', 'studies.study_instance_uid = medical_reports.study_instance_uid')
-                            ->where('studies.center_id', $scopedCenterId);
+                        $draftQuery->where('studies.center_id', $scopedCenterId);
+                    }
+                    if (! $isSupervisor && $user !== null) {
+                        $draftQuery->groupStart()
+                            ->where('medical_reports.doctor_user_id', (int) $user->id)
+                            ->orWhere('medical_reports.created_by_user_id', (int) $user->id)
+                            ->orWhere('medical_reports.updated_by_user_id', (int) $user->id)
+                            ->orWhere('studies.assigned_doctor_id', (int) $user->id)
+                            ->groupEnd();
                     }
                     $hasDraftReports = $draftQuery->first() !== null;
                 } catch (\Throwable $e) {

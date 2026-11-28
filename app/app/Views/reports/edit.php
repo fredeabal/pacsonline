@@ -15,11 +15,12 @@
   .report-quill-wrapper .ql-editor { min-height: 360px; font-size: 0.96rem; line-height: 1.6; }
   @media (max-width: 767.98px) {
     #aiAssistBar {
+      width: 100%;
       display: grid !important;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 0.5rem;
     }
-    #aiAssistBar .ai-assist-btn {
+    #aiAssistBar .btn {
       width: 100%;
       padding-left: 0.4rem;
       padding-right: 0.4rem;
@@ -27,7 +28,7 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    #aiAssistBar .ai-assist-btn:last-child:nth-child(odd) {
+    #aiAssistBar .btn:last-child:nth-child(odd) {
       grid-column: 1 / -1;
     }
   }
@@ -162,8 +163,8 @@
       <div class="mb-4 report-quill-wrapper">
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
           <label class="form-label fw-semibold mb-0">Contenido del Informe</label>
-          <?php if (! empty($aiEnabled)): ?>
-            <div class="d-flex flex-wrap gap-2 w-100 w-md-auto" id="aiAssistBar">
+          <div class="d-flex flex-wrap justify-content-md-end gap-2 ms-md-auto" id="aiAssistBar">
+            <?php if (! empty($aiEnabled)): ?>
               <button type="button" class="btn btn-sm btn-outline-primary flex-fill flex-md-grow-0 ai-assist-btn" data-ai-action="impression">
                 <i class="ti ti-wand me-1"></i> Generar Conclusión
               </button>
@@ -173,8 +174,11 @@
               <button type="button" class="btn btn-sm btn-outline-primary flex-fill flex-md-grow-0 ai-assist-btn" data-ai-action="format">
                 <i class="ti ti-list-details me-1"></i> Ordenar Informe
               </button>
-            </div>
-          <?php endif; ?>
+            <?php endif; ?>
+            <button type="button" class="btn btn-sm btn-outline-primary flex-fill flex-md-grow-0" id="previewReportBtn">
+              <i class="ti ti-eye me-1"></i> Vista Previa
+            </button>
+          </div>
         </div>
         <div id="report_editor"></div>
         <textarea class="d-none" id="clinical_history" name="clinical_history"><?= esc(old('clinical_history', $report['clinical_history'] ?? ($study['clinical_notes'] ?? ''))) ?></textarea>
@@ -1101,6 +1105,105 @@
     }
   })();
   <?php endif; ?>
+
+  (function() {
+    const previewBtn = document.getElementById('previewReportBtn');
+    if (!previewBtn) return;
+
+    const previewUrl = <?= json_encode(base_url('reports/preview/' . urlencode($studyUid))) ?>;
+    let currentBlobUrl = null;
+
+    function updateCsrfTokens(nextHash) {
+      if (!nextHash) return;
+      csrfTokenHash = nextHash;
+      document.querySelectorAll('input[name="' + csrfTokenName + '"]').forEach(function(inp) {
+        inp.value = nextHash;
+      });
+    }
+
+    function getCurrentCsrfHash() {
+      const inp = document.querySelector('input[name="' + csrfTokenName + '"]');
+      return (inp && inp.value) ? inp.value : csrfTokenHash;
+    }
+
+    previewBtn.addEventListener('click', async function() {
+      syncUnifiedToTextareas();
+      const plainText = reportQuill ? reportQuill.getText().trim() : ((findingsTa ? findingsTa.value : '').trim());
+      if (plainText.length < 5) {
+        if (typeof Swal !== 'undefined') {
+          Swal.fire({ icon: 'warning', title: 'Informe vacío', text: 'Escribe contenido en el informe antes de generar la vista previa.' });
+        } else {
+          alert('Escribe contenido en el informe antes de generar la vista previa.');
+        }
+        return;
+      }
+
+      // Abrir la pestaña síncronamente en el click para evitar bloqueo de popups en móvil/Safari.
+      const previewWin = window.open('', '_blank');
+      if (previewWin && previewWin.document) {
+        previewWin.document.title = 'Generando vista previa...';
+        previewWin.document.body.innerHTML = '<p style="font-family: system-ui, sans-serif; color: #475569; padding: 24px;">Generando vista previa del PDF…</p>';
+      }
+
+      const originalHtml = previewBtn.innerHTML;
+      previewBtn.disabled = true;
+      previewBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Generando...';
+
+      try {
+        const body = new URLSearchParams();
+        body.set(csrfTokenName, getCurrentCsrfHash());
+        body.set('clinical_history', clinicalTa ? clinicalTa.value : '');
+        body.set('findings', findingsTa ? findingsTa.value : '');
+        body.set('impression', impressionTa ? impressionTa.value : '');
+
+        const resp = await fetch(previewUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: body.toString()
+        });
+
+        updateCsrfTokens(resp.headers.get('X-CSRF-Hash'));
+
+        if (!resp.ok) {
+          if (previewWin && !previewWin.closed) previewWin.close();
+          const errData = await resp.json().catch(function() { return {}; });
+          if (errData.csrf_hash) updateCsrfTokens(errData.csrf_hash);
+          const msg = errData.error || 'No se pudo generar la vista previa del PDF.';
+          if (typeof Swal !== 'undefined') {
+            Swal.fire({ icon: 'error', title: 'Error en vista previa', text: msg });
+          } else {
+            alert(msg);
+          }
+          return;
+        }
+
+        const pdfBlob = await resp.blob();
+        if (currentBlobUrl) {
+          URL.revokeObjectURL(currentBlobUrl);
+        }
+        currentBlobUrl = URL.createObjectURL(pdfBlob);
+
+        if (previewWin && !previewWin.closed) {
+          previewWin.location.href = currentBlobUrl;
+        } else {
+          window.open(currentBlobUrl, '_blank');
+        }
+      } catch (err) {
+        if (previewWin && !previewWin.closed) previewWin.close();
+        if (typeof Swal !== 'undefined') {
+          Swal.fire({ icon: 'error', title: 'Error de conexión', text: 'No se pudo contactar con el servidor para generar la vista previa.' });
+        } else {
+          alert('Error de conexión con el servidor.');
+        }
+      } finally {
+        previewBtn.disabled = false;
+        previewBtn.innerHTML = originalHtml;
+      }
+    });
+  })();
 </script>
 <?= $this->endSection() ?>
 

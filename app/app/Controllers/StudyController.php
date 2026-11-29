@@ -794,11 +794,14 @@ class StudyController extends BaseController
             }
         }
 
+        $dicomDocs = $orthanc->findStudyDicomDocuments($info);
+
         return view('studies/dicom_edit', [
             'title'     => 'Editar datos DICOM | PACSLine',
             'studyUid'  => $studyUid,
             'orthancId' => $orthancId,
             'centers'   => $centers,
+            'dicomDocs' => $dicomDocs,
             'dicom'     => [
                 'patient_name'             => (string) ($pTags['PatientName'] ?? ($record['patient_name'] ?? '')),
                 'patient_id'               => (string) ($pTags['PatientID'] ?? ''),
@@ -1268,6 +1271,71 @@ class StudyController extends BaseController
             ->setHeader('X-Content-Type-Options', 'nosniff')
             ->setHeader('Content-Disposition', 'inline; filename="' . $safeName . '"')
             ->setBody($pdf);
+    }
+
+    /////////////////////////////////////////////////////////////////////////////
+    // Elimina un informe PDF encapsulado (instancia DICOM) de Orthanc.        //
+    /////////////////////////////////////////////////////////////////////////////
+    public function deleteDicomDocument(string $studyUid, string $instanceId): RedirectResponse
+    {
+        $user = auth()->user();
+        if ($user === null) {
+            return redirect()->to('/login');
+        }
+
+        $returnTo = $this->request->getPost('return_to') === 'dicom'
+            ? '/studies/case/' . urlencode($studyUid) . '/dicom'
+            : '/studies/case/' . urlencode($studyUid);
+
+        $study = model(StudyModel::class)->findByStudyUid($studyUid);
+        if (! $user->can('studies.delete') || ! user_can_access_study($user, $study)) {
+            return redirect()->to($returnTo)->with('error', 'Sin permiso para eliminar documentos DICOM incrustados.');
+        }
+
+        $orthanc  = new OrthancClient();
+        $instance = $orthanc->getInstance($instanceId);
+        if ($instance === null) {
+            return redirect()->to($returnTo)->with('error', 'Documento DICOM no encontrado.');
+        }
+
+        // Verificar que la instancia pertenece realmente al estudio solicitado.
+        $parentSeriesId = (string) ($instance['ParentSeries'] ?? '');
+        $parentSeries   = $parentSeriesId !== '' ? $orthanc->getSeries($parentSeriesId) : null;
+        $parentStudyId  = (string) ($parentSeries['ParentStudy'] ?? '');
+        $parentStudy    = $parentStudyId !== '' ? $orthanc->getStudy($parentStudyId) : null;
+        $actualStudyUid = (string) ($parentStudy['MainDicomTags']['StudyInstanceUID'] ?? '');
+
+        if ($actualStudyUid === '' || $actualStudyUid !== $studyUid) {
+            return redirect()->to($returnTo)->with('error', 'El documento DICOM no corresponde a este estudio.');
+        }
+
+        // Verificar que se trata de un PDF encapsulado (y no de una imagen diagnóstica).
+        $tags     = $orthanc->getInstanceSimplifiedTags($instanceId) ?? [];
+        $modality = strtoupper(trim((string) ($parentSeries['MainDicomTags']['Modality'] ?? '')));
+        $sopClass = trim((string) ($tags['SOPClassUID'] ?? ''));
+        $mime     = strtolower(trim((string) ($tags['MIMETypeOfEncapsulatedDocument'] ?? '')));
+
+        if ($modality !== 'DOC' && $sopClass !== '1.2.840.10008.5.1.4.1.1.104.1' && $mime !== 'application/pdf') {
+            return redirect()->to($returnTo)->with('error', 'La instancia seleccionada no es un documento PDF encapsulado.');
+        }
+
+        $docTitle = trim((string) ($tags['DocumentTitle'] ?? ''));
+        if ($docTitle === '') {
+            $docTitle = trim((string) ($parentSeries['MainDicomTags']['SeriesDescription'] ?? ''));
+        }
+        if ($docTitle === '') {
+            $docTitle = 'Informe_DICOM.pdf';
+        } elseif (! str_ends_with(strtolower($docTitle), '.pdf')) {
+            $docTitle .= '.pdf';
+        }
+
+        if (! $orthanc->deleteInstance($instanceId)) {
+            return redirect()->to($returnTo)->with('error', 'No se pudo eliminar el informe DICOM incrustado en Orthanc.');
+        }
+
+        AuditLogModel::record('study.dicom_doc_deleted', $studyUid, null, $docTitle, $this->request);
+
+        return redirect()->to($returnTo)->with('message', 'Informe DICOM incrustado eliminado.');
     }
 
     /////////////////////////////////////////////////////////////////////////////

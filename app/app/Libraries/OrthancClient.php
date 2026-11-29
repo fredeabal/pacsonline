@@ -927,6 +927,24 @@ class OrthancClient
     }
 
     /**
+     * Elimina una instancia DICOM concreta de Orthanc (DELETE /instances/{id}).
+     */
+    public function deleteInstance(string $instanceId): bool
+    {
+        try {
+            $res    = $this->http->request(
+                'DELETE',
+                $this->baseUrl . '/instances/' . urlencode($instanceId),
+                $this->requestOptions()
+            );
+            $status = $res->getStatusCode();
+            return in_array($status, [200, 204, 404], true);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
      * Descarga el archivo ZIP completo de un estudio desde Orthanc (/studies/{id}/archive).
      */
     public function getStudyArchive(string $orthancStudyId): ?string

@@ -125,4 +125,99 @@
   </form>
 </div>
 
+<?php $dicomDocsList = $dicomDocs ?? []; ?>
+<?php if (! empty($dicomDocsList)): ?>
+<div class="card mt-4">
+  <div class="card-header bg-primary-subtle d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <h5 class="mb-0 text-primary fw-semibold">
+      <i class="ti ti-file-type-pdf me-1"></i> Informes PDF incrustados en el DICOM
+    </h5>
+    <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2"><?= count($dicomDocsList) ?> <?= count($dicomDocsList) === 1 ? 'documento' : 'documentos' ?></span>
+  </div>
+  <div class="card-body">
+    <div class="border rounded-1 table-responsive">
+      <table class="table text-nowrap mb-0 align-middle table-hover">
+        <thead>
+          <tr>
+            <th>Fecha</th>
+            <th>Documento</th>
+            <th class="text-center">Tipo</th>
+            <th class="text-center">Tamaño</th>
+            <th class="text-end pe-3">Acciones</th>
+          </tr>
+        </thead>
+        <tbody>
+          <?php foreach ($dicomDocsList as $doc):
+            $docUrl = base_url('studies/dicom-doc/' . urlencode($studyUid) . '/' . urlencode((string) $doc['instance_id']));
+          ?>
+          <tr>
+            <td class="text-muted small"><?= esc(format_date($doc['date'] ?? null)) ?></td>
+            <td class="fw-semibold text-body">
+              <i class="ti ti-file-text text-primary me-1"></i> <?= esc($doc['title'] ?? 'Informe_DICOM.pdf') ?>
+            </td>
+            <td class="text-center">
+              <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2 fw-semibold">PDF</span>
+            </td>
+            <td class="text-center text-muted small"><?= ! empty($doc['size']) ? number_format(((int) $doc['size']) / 1024, 1) . ' KB' : 'DICOM' ?></td>
+            <td class="text-end pe-3">
+              <div class="d-inline-flex align-items-center gap-2">
+                <a href="<?= $docUrl ?>" target="_blank" class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1">
+                  <i class="ti ti-eye"></i> Ver PDF
+                </a>
+                <?php if (auth()->user()?->can('studies.delete')): ?>
+                  <form action="<?= base_url('studies/dicom-doc/' . urlencode($studyUid) . '/' . urlencode((string) $doc['instance_id']) . '/delete') ?>" method="post" class="delete-dicom-doc-form m-0">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="return_to" value="dicom">
+                    <button type="submit" class="btn btn-sm btn-outline-danger d-inline-flex align-items-center gap-1">
+                      <i class="ti ti-trash"></i> Eliminar
+                    </button>
+                  </form>
+                <?php endif; ?>
+              </div>
+            </td>
+          </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<?= $this->section('scripts') ?>
+<script>
+  document.querySelectorAll('.delete-dicom-doc-form').forEach(function(form) {
+    form.addEventListener('submit', function(e) {
+      e.preventDefault();
+      if (typeof Swal !== 'undefined') {
+        Swal.fire({
+          icon: 'warning',
+          title: '¿Eliminar informe DICOM incrustado?',
+          text: 'Se eliminará esta instancia PDF del estudio en el PACS de forma permanente (las imágenes del estudio no se verán afectadas).',
+          showCancelButton: true,
+          confirmButtonText: 'Sí, eliminar',
+          cancelButtonText: 'Cancelar',
+          customClass: {
+            confirmButton: 'btn btn-danger me-2',
+            cancelButton: 'btn btn-outline-secondary'
+          },
+          buttonsStyling: false
+        }).then(function(result) {
+          if (result.isConfirmed) {
+            const btn = form.querySelector('button[type="submit"]');
+            if (btn) {
+              btn.disabled = true;
+              btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Eliminando...';
+            }
+            form.submit();
+          }
+        });
+      } else if (confirm('¿Eliminar este informe DICOM incrustado de forma permanente?')) {
+        form.submit();
+      }
+    });
+  });
+</script>
+<?= $this->endSection() ?>
+<?php endif; ?>
+
 <?= view('template/footer') ?>

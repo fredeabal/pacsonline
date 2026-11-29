@@ -499,10 +499,6 @@ class ReportController extends BaseController
 
         $study  = model(StudyModel::class)->findByStudyUid($studyUid);
         $report = model(MedicalReportModel::class)->findByStudyUid($studyUid);
-        if (! user_can_modify_report($user, $report, $study)) {
-            return redirect()->to('/studies/case/' . urlencode($studyUid))
-                ->with('error', 'Este informe ya fue firmado y publicado; solo el médico firmante puede modificarlo.');
-        }
 
         $canReview = $user->can('reports.review');
         if (! user_can_access_study($user, $study)) {

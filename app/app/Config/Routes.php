@@ -55,6 +55,7 @@ $routes->group('', ['filter' => 'session'], static function ($routes) {
     $routes->post('studies/attachment/(:num)/delete', [StudyController::class, 'deleteAttachment']);
     $routes->get('studies/attachment/(:num)', [StudyController::class, 'downloadAttachment']);
     $routes->get('studies/dicom-doc/(:segment)/(:segment)', [StudyController::class, 'downloadDicomDocument']);
+    $routes->post('studies/dicom-doc/(:segment)/(:segment)/delete', [StudyController::class, 'deleteDicomDocument']);
     $routes->get('studies/download/(:segment)', [StudyController::class, 'downloadZip']);
     $routes->post('studies/send/(:segment)', [StudyController::class, 'sendToNode']);
     $routes->post('studies/delete/(:segment)', [StudyController::class, 'delete']);

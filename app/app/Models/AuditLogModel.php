@@ -224,6 +224,7 @@ class AuditLogModel extends Model
             'study.notes_updated'               => 'Notas guardadas',
             'study.attachment_uploaded'         => 'Adjunto subido',
             'study.attachment_deleted'          => 'Adjunto eliminado',
+            'study.dicom_doc_deleted'           => 'Informe DICOM eliminado',
             'study.deleted'                     => 'Estudio eliminado',
             'study.send_failed'                 => 'Error envío DICOM',
             'study.sent_dicom'                  => 'DICOM enviado',

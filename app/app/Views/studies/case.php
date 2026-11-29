@@ -267,7 +267,7 @@
                         <i class="ti ti-eye fs-5"></i> <?= $hasPublishedReport ? 'Ver / Descargar PDF' : 'Vista previa PDF' ?>
                       </a>
                     </li>
-                    <?php if ($currentUser?->can('reports.review')): ?>
+                    <?php if (user_can_modify_report($currentUser, $report ?? null, $study ?? null)): ?>
                       <li>
                         <a class="dropdown-item d-flex align-items-center gap-2" href="<?= base_url('reports/edit/' . urlencode($studyUid)) ?>">
                           <i class="ti ti-edit fs-5"></i> <?= $hasPublishedReport ? 'Editar informe' : 'Editar borrador' ?>
@@ -322,6 +322,18 @@
                           <input type="hidden" name="instance_id" value="<?= esc((string) $doc['instance_id'], 'attr') ?>">
                           <button type="submit" class="dropdown-item d-flex align-items-center gap-2 text-primary">
                             <i class="ti ti-file-import fs-5"></i> Importar al informe
+                          </button>
+                        </form>
+                      </li>
+                    <?php endif; ?>
+                    <?php if ($currentUser?->can('studies.delete')): ?>
+                      <li><hr class="dropdown-divider"></li>
+                      <li>
+                        <form action="<?= base_url('studies/dicom-doc/' . urlencode($studyUid) . '/' . urlencode((string) $doc['instance_id']) . '/delete') ?>" method="post" class="delete-attachment-form" data-confirm-title="¿Eliminar informe DICOM incrustado?">
+                          <?= csrf_field() ?>
+                          <input type="hidden" name="return_to" value="case">
+                          <button type="submit" class="dropdown-item d-flex align-items-center gap-2 text-danger">
+                            <i class="ti ti-trash fs-5"></i> Eliminar
                           </button>
                         </form>
                       </li>
@@ -420,7 +432,7 @@
                       <i class="ti ti-eye fs-5"></i> <?= $hasPublishedReport ? 'Ver / Descargar PDF' : 'Vista previa PDF' ?>
                     </a>
                   </li>
-                  <?php if ($currentUser?->can('reports.review')): ?>
+                  <?php if (user_can_modify_report($currentUser, $report ?? null, $study ?? null)): ?>
                     <li>
                       <a class="dropdown-item d-flex align-items-center gap-2" href="<?= base_url('reports/edit/' . urlencode($studyUid)) ?>">
                         <i class="ti ti-edit fs-5"></i> <?= $hasPublishedReport ? 'Editar informe' : 'Editar borrador' ?>
@@ -485,6 +497,18 @@
                         <input type="hidden" name="instance_id" value="<?= esc((string) $doc['instance_id'], 'attr') ?>">
                         <button type="submit" class="dropdown-item d-flex align-items-center gap-2 text-primary">
                           <i class="ti ti-file-import fs-5"></i> Importar al informe
+                        </button>
+                      </form>
+                    </li>
+                  <?php endif; ?>
+                  <?php if ($currentUser?->can('studies.delete')): ?>
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                      <form action="<?= base_url('studies/dicom-doc/' . urlencode($studyUid) . '/' . urlencode((string) $doc['instance_id']) . '/delete') ?>" method="post" class="delete-attachment-form" data-confirm-title="¿Eliminar informe DICOM incrustado?">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="return_to" value="case">
+                        <button type="submit" class="dropdown-item d-flex align-items-center gap-2 text-danger">
+                          <i class="ti ti-trash fs-5"></i> Eliminar
                         </button>
                       </form>
                     </li>

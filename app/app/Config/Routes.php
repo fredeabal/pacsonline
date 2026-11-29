@@ -116,6 +116,7 @@ $routes->group('', ['filter' => 'session'], static function ($routes) {
     $routes->post('settings/ai', [SettingController::class, 'saveAi']);
     $routes->post('settings/test-ai', [SettingController::class, 'testAi']);
     $routes->get('settings/ollama-models', [SettingController::class, 'ollamaModels']);
+    $routes->get('settings/lmstudio-models', [SettingController::class, 'lmstudioModels']);
     $routes->post('settings/cloud-models', [SettingController::class, 'cloudModels']);
     $routes->post('settings/clear-temp', [SettingController::class, 'clearTemp']);
 });

@@ -60,7 +60,7 @@ class AiAssistantService
 
         $settings = service('settings');
         $provider = (string) ($settings->get('Ai.provider') ?? 'cloud');
-        if (! in_array($provider, ['cloud', 'ollama'], true)) {
+        if (! in_array($provider, ['cloud', 'ollama', 'lmstudio'], true)) {
             $provider = 'cloud';
         }
 
@@ -76,16 +76,21 @@ class AiAssistantService
         $ollamaUrl   = trim((string) ($settings->get('Ai.ollamaUrl') ?? 'http://127.0.0.1:11434'));
         $ollamaModel = trim((string) ($settings->get('Ai.ollamaModel') ?? 'medgemma:4b'));
 
+        $lmstudioUrl   = trim((string) ($settings->get('Ai.lmstudioUrl') ?? 'http://127.0.0.1:1234'));
+        $lmstudioModel = trim((string) ($settings->get('Ai.lmstudioModel') ?? ''));
+
         $this->cachedConfig = [
-            'enabled'     => (bool) $settings->get('Ai.enabled'),
-            'provider'    => $provider,
-            'cloudPreset' => $cloudPreset,
-            'cloudUrl'    => $cloudUrl,
-            'cloudModel'  => $cloudModel,
-            'hasApiKey'   => $cloudKey !== '',
-            'cloudApiKey' => $cloudKey,
-            'ollamaUrl'   => $ollamaUrl,
-            'ollamaModel' => $ollamaModel,
+            'enabled'       => (bool) $settings->get('Ai.enabled'),
+            'provider'      => $provider,
+            'cloudPreset'   => $cloudPreset,
+            'cloudUrl'      => $cloudUrl,
+            'cloudModel'    => $cloudModel,
+            'hasApiKey'     => $cloudKey !== '',
+            'cloudApiKey'   => $cloudKey,
+            'ollamaUrl'     => $ollamaUrl,
+            'ollamaModel'   => $ollamaModel,
+            'lmstudioUrl'   => $lmstudioUrl,
+            'lmstudioModel' => $lmstudioModel,
         ];
 
         return $this->cachedConfig;
@@ -105,6 +110,10 @@ class AiAssistantService
             return $cfg['ollamaUrl'] !== '' && $cfg['ollamaModel'] !== '';
         }
 
+        if ($cfg['provider'] === 'lmstudio') {
+            return $cfg['lmstudioUrl'] !== '' && $cfg['lmstudioModel'] !== '';
+        }
+
         return $cfg['cloudUrl'] !== '' && $cfg['cloudModel'] !== '' && $cfg['cloudApiKey'] !== '';
     }
 
@@ -121,6 +130,10 @@ class AiAssistantService
             if ($cfg['ollamaUrl'] === '' || $cfg['ollamaModel'] === '') {
                 return ['ok' => false, 'message' => 'Falta la URL o el modelo de Ollama.'];
             }
+        } elseif ($cfg['provider'] === 'lmstudio') {
+            if ($cfg['lmstudioUrl'] === '' || $cfg['lmstudioModel'] === '') {
+                return ['ok' => false, 'message' => 'Falta la URL o el modelo de LM Studio.'];
+            }
         } elseif ($cfg['cloudUrl'] === '' || $cfg['cloudModel'] === '' || $cfg['cloudApiKey'] === '') {
             return ['ok' => false, 'message' => 'Falta la URL, el modelo o la API Key del proveedor Cloud.'];
         }
@@ -136,9 +149,11 @@ class AiAssistantService
             return ['ok' => false, 'message' => $res['error'] ?? 'Error desconocido.'];
         }
 
-        $target = $cfg['provider'] === 'ollama'
-            ? 'Ollama (' . $cfg['ollamaModel'] . ')'
-            : 'Cloud (' . $cfg['cloudModel'] . ')';
+        $target = match ($cfg['provider']) {
+            'ollama'   => 'Ollama (' . $cfg['ollamaModel'] . ')',
+            'lmstudio' => 'LM Studio (' . $cfg['lmstudioModel'] . ')',
+            default    => 'Cloud (' . $cfg['cloudModel'] . ')',
+        };
 
         return ['ok' => true, 'message' => 'Conexión correcta con ' . $target . '.'];
     }
@@ -169,6 +184,50 @@ class AiAssistantService
         }
 
         return ['ok' => true, 'models' => $models];
+    }
+
+    /**
+     * Consulta los modelos disponibles en un servidor LM Studio (/v1/models).
+     *
+     * @return array{ok:bool, models:list<string>, error?:string}
+     */
+    public function listLmStudioModels(string $lmstudioUrl): array
+    {
+        $base = $this->normalizeLmStudioBaseUrl($lmstudioUrl);
+        if (! $this->isValidHttpUrl($base)) {
+            return ['ok' => false, 'models' => [], 'error' => 'URL de LM Studio no válida.'];
+        }
+
+        $res = $this->httpRequest('GET', $base . '/v1/models', [], null, 4, 6);
+        if (! $res['ok']) {
+            return ['ok' => false, 'models' => [], 'error' => $res['error']];
+        }
+
+        $models = [];
+        foreach (($res['data']['data'] ?? []) as $item) {
+            $id = trim((string) ($item['id'] ?? ''));
+            if ($id !== '') {
+                $models[] = $id;
+            }
+        }
+
+        $models = array_values(array_unique($models));
+        sort($models);
+
+        return ['ok' => true, 'models' => $models];
+    }
+
+    /**
+     * Normaliza la URL base de LM Studio (acepta con o sin sufijo /v1).
+     */
+    private function normalizeLmStudioBaseUrl(string $url): string
+    {
+        $base = rtrim(trim($url), '/');
+        if (str_ends_with(strtolower($base), '/v1')) {
+            $base = substr($base, 0, -3);
+        }
+
+        return rtrim($base, '/');
     }
 
     /**
@@ -354,6 +413,22 @@ class AiAssistantService
                 'options'  => [
                     'temperature' => $temperature,
                     'num_predict' => $maxTokens,
+                ],
+            ];
+        } elseif ($cfg['provider'] === 'lmstudio') {
+            $base = $this->normalizeLmStudioBaseUrl((string) $cfg['lmstudioUrl']);
+            if (! $this->isValidHttpUrl($base)) {
+                return ['ok' => false, 'error' => 'URL de LM Studio no válida.'];
+            }
+            $endpoint = $base . '/v1/chat/completions';
+            $headers  = ['Content-Type: application/json'];
+            $payload  = [
+                'model'       => $cfg['lmstudioModel'],
+                'temperature' => $temperature,
+                'max_tokens'  => $maxTokens,
+                'messages'    => [
+                    ['role' => 'system', 'content' => $systemPrompt],
+                    ['role' => 'user', 'content' => $userPrompt],
                 ],
             ];
         } else {

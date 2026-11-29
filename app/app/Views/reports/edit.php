@@ -161,24 +161,22 @@
       </div>
 
       <div class="mb-4 report-quill-wrapper">
-        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-          <label class="form-label fw-semibold mb-0">Contenido del Informe</label>
-          <div class="d-flex flex-wrap justify-content-md-end gap-2 ms-md-auto" id="aiAssistBar">
-            <?php if (! empty($aiEnabled)): ?>
-              <button type="button" class="btn btn-sm btn-outline-primary flex-fill flex-md-grow-0 ai-assist-btn" data-ai-action="impression">
-                <i class="ti ti-wand me-1"></i> Generar Conclusión
-              </button>
-              <button type="button" class="btn btn-sm btn-outline-primary flex-fill flex-md-grow-0 ai-assist-btn" data-ai-action="patient_summary">
-                <i class="ti ti-message me-1"></i> Resumen Paciente
-              </button>
-              <button type="button" class="btn btn-sm btn-outline-primary flex-fill flex-md-grow-0 ai-assist-btn" data-ai-action="format">
-                <i class="ti ti-list-details me-1"></i> Ordenar Informe
-              </button>
-            <?php endif; ?>
-            <button type="button" class="btn btn-sm btn-outline-primary flex-fill flex-md-grow-0" id="previewReportBtn">
-              <i class="ti ti-eye me-1"></i> Vista Previa
+        <label class="form-label fw-semibold">Contenido del Informe</label>
+        <div class="d-flex flex-wrap justify-content-start gap-2 mb-2" id="aiAssistBar">
+          <?php if (! empty($aiEnabled)): ?>
+            <button type="button" class="btn btn-sm btn-outline-primary flex-fill flex-md-grow-0 ai-assist-btn" data-ai-action="impression">
+              <i class="ti ti-wand me-1"></i> Generar Conclusión
             </button>
-          </div>
+            <button type="button" class="btn btn-sm btn-outline-primary flex-fill flex-md-grow-0 ai-assist-btn" data-ai-action="patient_summary">
+              <i class="ti ti-message me-1"></i> Resumen Paciente
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-primary flex-fill flex-md-grow-0 ai-assist-btn" data-ai-action="format">
+              <i class="ti ti-list-details me-1"></i> Ordenar Informe
+            </button>
+          <?php endif; ?>
+          <button type="button" class="btn btn-sm btn-outline-primary flex-fill flex-md-grow-0" id="previewReportBtn">
+            <i class="ti ti-eye me-1"></i> Vista Previa
+          </button>
         </div>
         <div id="report_editor"></div>
         <textarea class="d-none" id="clinical_history" name="clinical_history"><?= esc(old('clinical_history', $report['clinical_history'] ?? ($study['clinical_notes'] ?? ''))) ?></textarea>

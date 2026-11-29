@@ -176,18 +176,20 @@ class SettingController extends BaseController
         }
 
         $provider = (string) ($this->request->getPost('provider') ?? 'cloud');
-        if (! in_array($provider, ['cloud', 'ollama'], true)) {
+        if (! in_array($provider, ['cloud', 'ollama', 'lmstudio'], true)) {
             $provider = 'cloud';
         }
 
         $rules = [
-            'provider'     => ['label' => 'Modo de IA', 'rules' => 'required|in_list[cloud,ollama]'],
-            'cloud_preset' => ['label' => 'Proveedor Cloud', 'rules' => 'permit_empty|in_list[gemini,openai,groq,custom]'],
-            'cloud_url'    => ['label' => 'URL API Cloud', 'rules' => ($provider === 'cloud' ? 'required|' : 'permit_empty|') . 'valid_url_strict|max_length[255]'],
-            'cloud_model'  => ['label' => 'Modelo Cloud', 'rules' => ($provider === 'cloud' ? 'required|' : 'permit_empty|') . 'max_length[120]'],
-            'cloud_key'    => ['label' => 'API Key', 'rules' => 'permit_empty|max_length[255]'],
-            'ollama_url'   => ['label' => 'URL de Ollama', 'rules' => ($provider === 'ollama' ? 'required|' : 'permit_empty|') . 'valid_url_strict|max_length[255]'],
-            'ollama_model' => ['label' => 'Modelo de Ollama', 'rules' => ($provider === 'ollama' ? 'required|' : 'permit_empty|') . 'max_length[120]'],
+            'provider'       => ['label' => 'Modo de IA', 'rules' => 'required|in_list[cloud,ollama,lmstudio]'],
+            'cloud_preset'   => ['label' => 'Proveedor Cloud', 'rules' => 'permit_empty|in_list[gemini,openai,groq,custom]'],
+            'cloud_url'      => ['label' => 'URL API Cloud', 'rules' => ($provider === 'cloud' ? 'required|' : 'permit_empty|') . 'valid_url_strict|max_length[255]'],
+            'cloud_model'    => ['label' => 'Modelo Cloud', 'rules' => ($provider === 'cloud' ? 'required|' : 'permit_empty|') . 'max_length[120]'],
+            'cloud_key'      => ['label' => 'API Key', 'rules' => 'permit_empty|max_length[255]'],
+            'ollama_url'     => ['label' => 'URL de Ollama', 'rules' => ($provider === 'ollama' ? 'required|' : 'permit_empty|') . 'valid_url_strict|max_length[255]'],
+            'ollama_model'   => ['label' => 'Modelo de Ollama', 'rules' => ($provider === 'ollama' ? 'required|' : 'permit_empty|') . 'max_length[120]'],
+            'lmstudio_url'   => ['label' => 'URL de LM Studio', 'rules' => ($provider === 'lmstudio' ? 'required|' : 'permit_empty|') . 'valid_url_strict|max_length[255]'],
+            'lmstudio_model' => ['label' => 'Modelo de LM Studio', 'rules' => ($provider === 'lmstudio' ? 'required|' : 'permit_empty|') . 'max_length[120]'],
         ];
 
         if (! $this->validateData($this->request->getPost(), $rules)) {
@@ -207,6 +209,8 @@ class SettingController extends BaseController
         }
         $settings->set('Ai.ollamaUrl', rtrim((string) $data['ollama_url'], '/'));
         $settings->set('Ai.ollamaModel', trim((string) $data['ollama_model']));
+        $settings->set('Ai.lmstudioUrl', rtrim((string) ($data['lmstudio_url'] ?? ''), '/'));
+        $settings->set('Ai.lmstudioModel', trim((string) ($data['lmstudio_model'] ?? '')));
 
         AuditLogModel::record('settings.ai_updated', null, null, 'Configuración de Asistente IA actualizada (' . $data['provider'] . ')', $this->request);
 
@@ -243,6 +247,21 @@ class SettingController extends BaseController
 
         $url = (string) ($this->request->getGet('url') ?? '');
         $res = (new AiAssistantService())->listOllamaModels($url);
+
+        return $this->response->setJSON($res);
+    }
+
+    /////////////////////////////////////////////////////////////////////////////
+    // Devuelve en JSON los modelos disponibles en la URL de LM Studio.        //
+    /////////////////////////////////////////////////////////////////////////////
+    public function lmstudioModels(): ResponseInterface
+    {
+        if (! auth()->user()?->can('settings.manage')) {
+            return $this->response->setStatusCode(403)->setJSON(['ok' => false, 'models' => [], 'error' => 'Sin permiso.']);
+        }
+
+        $url = (string) ($this->request->getGet('url') ?? '');
+        $res = (new AiAssistantService())->listLmStudioModels($url);
 
         return $this->response->setJSON($res);
     }

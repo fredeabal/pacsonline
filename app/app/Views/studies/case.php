@@ -204,14 +204,21 @@
   $showReportRow         = $hasPublishedReport || $hasDraftReport;
   $allDicomDocs          = $dicomDocs ?? [];
   $reportEmbeddedInDicom = false;
+  $reportEmbeddedSize    = null;
   $dicomDocsList         = [];
   foreach ($allDicomDocs as $doc) {
       if ($hasPublishedReport && ! empty($doc['is_pacsline'])) {
           $reportEmbeddedInDicom = true;
+          if (! empty($doc['size'])) {
+              $reportEmbeddedSize = (int) $doc['size'];
+          }
           continue;
       }
       $dicomDocsList[] = $doc;
   }
+  $reportSizeLabel    = ($reportEmbeddedSize !== null && $reportEmbeddedSize > 0)
+      ? number_format($reportEmbeddedSize / 1024, 1) . ' KB'
+      : '—';
   $totalDocsCount     = count($attachments) + count($dicomDocsList) + ($showReportRow ? 1 : 0);
   $canDeleteReport    = user_can_delete_report($currentUser, $report ?? null, $study ?? null);
   $canImportToReport  = $currentUser !== null
@@ -257,12 +264,12 @@
               </td>
               <td class="text-center">
                 <?php if ($hasPublishedReport): ?>
-                  <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2 fw-semibold">PDF</span>
+                  <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2 fw-semibold"><?= $reportEmbeddedInDicom ? 'PDF · DICOM' : 'PDF' ?></span>
                 <?php else: ?>
                   <span class="badge bg-warning-subtle text-warning border border-warning-subtle fs-2 fw-semibold">Borrador</span>
                 <?php endif; ?>
               </td>
-              <td class="text-center text-muted small"><?= $hasPublishedReport ? ($reportEmbeddedInDicom ? 'Oficial · DICOM' : 'Oficial') : 'En revisión' ?></td>
+              <td class="text-center text-muted small"><?= $hasPublishedReport ? $reportSizeLabel : '—' ?></td>
               <td class="text-end pe-3" onclick="event.stopPropagation();">
                 <div class="dropdown dropstart d-inline-block">
                   <button type="button" class="btn btn-link text-muted p-1 d-inline-block border-0 shadow-none text-decoration-none" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" title="Acciones" aria-label="Acciones">
@@ -426,7 +433,7 @@
                   <i class="ti ti-file-text text-primary me-1"></i><?= $hasPublishedReport ? 'Informe_Medico_Oficial.pdf' : 'Informe_Medico_Borrador.pdf' ?>
                 </strong>
                 <span class="text-muted small">
-                  <?= esc(format_date($report['reported_at'] ?? ($report['updated_at'] ?? null))) ?> · <?= $hasPublishedReport ? ($reportEmbeddedInDicom ? 'Oficial · DICOM' : 'Oficial') : 'En revisión' ?>
+                  <?= esc(format_date($report['reported_at'] ?? ($report['updated_at'] ?? null))) ?> · <?= $hasPublishedReport ? $reportSizeLabel : 'En revisión' ?>
                 </span>
               </div>
               <div class="dropdown dropstart" onclick="event.stopPropagation();">
@@ -463,7 +470,7 @@
             </div>
             <div class="d-flex flex-wrap gap-1">
               <?php if ($hasPublishedReport): ?>
-                <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2 fw-semibold">PDF</span>
+                <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2 fw-semibold"><?= $reportEmbeddedInDicom ? 'PDF · DICOM' : 'PDF' ?></span>
               <?php else: ?>
                 <span class="badge bg-warning-subtle text-warning border border-warning-subtle fs-2 fw-semibold">Borrador</span>
               <?php endif; ?>

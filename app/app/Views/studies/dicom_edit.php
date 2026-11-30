@@ -17,8 +17,8 @@
     <h5 class="mb-0 text-primary fw-semibold">
       <i class="ti ti-edit me-1"></i> Editar datos DICOM
     </h5>
-    <a href="<?= base_url('studies/case/' . urlencode($studyUid)) ?>" class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1">
-      <i class="ti ti-arrow-left"></i> Volver al caso
+    <a href="<?= base_url('studies/case/' . urlencode($studyUid)) ?>" class="btn btn-sm btn-primary d-inline-flex align-items-center gap-1">
+      <i class="ti ti-arrow-left"></i> Volver
     </a>
   </div>
 
@@ -135,50 +135,112 @@
     <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2"><?= count($dicomDocsList) ?> <?= count($dicomDocsList) === 1 ? 'documento' : 'documentos' ?></span>
   </div>
   <div class="card-body">
-    <div class="border rounded-1 table-responsive">
-      <table class="table text-nowrap mb-0 align-middle table-hover">
-        <thead>
-          <tr>
-            <th>Fecha</th>
-            <th>Documento</th>
-            <th class="text-center">Tipo</th>
-            <th class="text-center">Tamaño</th>
-            <th class="text-end pe-3">Acciones</th>
-          </tr>
-        </thead>
-        <tbody>
-          <?php foreach ($dicomDocsList as $doc):
-            $docUrl = base_url('studies/dicom-doc/' . urlencode($studyUid) . '/' . urlencode((string) $doc['instance_id']));
-          ?>
-          <tr>
-            <td class="text-muted small"><?= esc(format_date($doc['date'] ?? null)) ?></td>
-            <td class="fw-semibold text-body">
-              <i class="ti ti-file-text text-primary me-1"></i> <?= esc($doc['title'] ?? 'Informe_DICOM.pdf') ?>
-            </td>
-            <td class="text-center">
-              <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2 fw-semibold">PDF</span>
-            </td>
-            <td class="text-center text-muted small"><?= ! empty($doc['size']) ? number_format(((int) $doc['size']) / 1024, 1) . ' KB' : 'DICOM' ?></td>
-            <td class="text-end pe-3">
-              <div class="d-inline-flex align-items-center gap-2">
-                <a href="<?= $docUrl ?>" target="_blank" class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1">
-                  <i class="ti ti-eye"></i> Ver PDF
-                </a>
+    <!-- Vista Escritorio (Tabla) -->
+    <div class="d-none d-md-block">
+      <div class="border rounded-1 table-responsive">
+        <table class="table text-nowrap mb-0 align-middle table-hover">
+          <thead>
+            <tr>
+              <th>Fecha</th>
+              <th>Documento</th>
+              <th class="text-center">Tipo</th>
+              <th class="text-center">Tamaño</th>
+              <th class="text-end pe-3">Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            <?php foreach ($dicomDocsList as $doc):
+              $docUrl = base_url('studies/dicom-doc/' . urlencode($studyUid) . '/' . urlencode((string) $doc['instance_id']));
+            ?>
+            <tr style="cursor: pointer;" onclick="window.open('<?= $docUrl ?>', '_blank')">
+              <td class="text-muted small"><?= esc(format_date($doc['date'] ?? null)) ?></td>
+              <td class="fw-semibold text-body">
+                <i class="ti ti-file-text text-primary me-1"></i> <?= esc($doc['title'] ?? 'Informe_DICOM.pdf') ?>
+              </td>
+              <td class="text-center">
+                <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2 fw-semibold">PDF</span>
+              </td>
+              <td class="text-center text-muted small"><?= ! empty($doc['size']) ? number_format(((int) $doc['size']) / 1024, 1) . ' KB' : 'DICOM' ?></td>
+              <td class="text-end pe-3" onclick="event.stopPropagation();">
+                <div class="dropdown dropstart d-inline-block">
+                  <button type="button" class="btn btn-link text-muted p-1 d-inline-block border-0 shadow-none text-decoration-none" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" title="Acciones" aria-label="Acciones">
+                    <i class="ti ti-dots-vertical fs-6"></i>
+                  </button>
+                  <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                    <li>
+                      <a class="dropdown-item d-flex align-items-center gap-2" href="<?= $docUrl ?>" target="_blank" rel="noopener noreferrer">
+                        <i class="ti ti-eye fs-5"></i> Ver / Descargar PDF
+                      </a>
+                    </li>
+                    <?php if (auth()->user()?->can('studies.delete')): ?>
+                      <li><hr class="dropdown-divider"></li>
+                      <li>
+                        <form action="<?= base_url('studies/dicom-doc/' . urlencode($studyUid) . '/' . urlencode((string) $doc['instance_id']) . '/delete') ?>" method="post" class="delete-dicom-doc-form m-0">
+                          <?= csrf_field() ?>
+                          <input type="hidden" name="return_to" value="dicom">
+                          <button type="submit" class="dropdown-item d-flex align-items-center gap-2 text-danger">
+                            <i class="ti ti-trash fs-5"></i> Eliminar
+                          </button>
+                        </form>
+                      </li>
+                    <?php endif; ?>
+                  </ul>
+                </div>
+              </td>
+            </tr>
+            <?php endforeach; ?>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Vista Móvil (Cards) -->
+    <div class="d-block d-md-none">
+      <?php foreach ($dicomDocsList as $doc):
+        $docUrl = base_url('studies/dicom-doc/' . urlencode($studyUid) . '/' . urlencode((string) $doc['instance_id']));
+      ?>
+      <div class="card border shadow-sm mb-3 mobile-card-item cursor-pointer" onclick="window.open('<?= $docUrl ?>', '_blank')">
+        <div class="card-body p-3">
+          <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+            <div class="min-w-0">
+              <strong class="d-block fw-semibold text-body text-break">
+                <i class="ti ti-file-text text-primary me-1"></i><?= esc($doc['title'] ?? 'Informe_DICOM.pdf') ?>
+              </strong>
+              <span class="text-muted small">
+                <?= esc(format_date($doc['date'] ?? null)) ?> · <?= ! empty($doc['size']) ? number_format(((int) $doc['size']) / 1024, 1) . ' KB' : 'DICOM' ?>
+              </span>
+            </div>
+            <div class="dropdown dropstart" onclick="event.stopPropagation();">
+              <button type="button" class="btn btn-link text-muted p-1 d-inline-block border-0 shadow-none text-decoration-none" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" title="Acciones" aria-label="Acciones">
+                <i class="ti ti-dots-vertical fs-6"></i>
+              </button>
+              <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                <li>
+                  <a class="dropdown-item d-flex align-items-center gap-2" href="<?= $docUrl ?>" target="_blank" rel="noopener noreferrer">
+                    <i class="ti ti-eye fs-5"></i> Ver / Descargar PDF
+                  </a>
+                </li>
                 <?php if (auth()->user()?->can('studies.delete')): ?>
-                  <form action="<?= base_url('studies/dicom-doc/' . urlencode($studyUid) . '/' . urlencode((string) $doc['instance_id']) . '/delete') ?>" method="post" class="delete-dicom-doc-form m-0">
-                    <?= csrf_field() ?>
-                    <input type="hidden" name="return_to" value="dicom">
-                    <button type="submit" class="btn btn-sm btn-outline-danger d-inline-flex align-items-center gap-1">
-                      <i class="ti ti-trash"></i> Eliminar
-                    </button>
-                  </form>
+                  <li><hr class="dropdown-divider"></li>
+                  <li>
+                    <form action="<?= base_url('studies/dicom-doc/' . urlencode($studyUid) . '/' . urlencode((string) $doc['instance_id']) . '/delete') ?>" method="post" class="delete-dicom-doc-form m-0">
+                      <?= csrf_field() ?>
+                      <input type="hidden" name="return_to" value="dicom">
+                      <button type="submit" class="dropdown-item d-flex align-items-center gap-2 text-danger">
+                        <i class="ti ti-trash fs-5"></i> Eliminar
+                      </button>
+                    </form>
+                  </li>
                 <?php endif; ?>
-              </div>
-            </td>
-          </tr>
-          <?php endforeach; ?>
-        </tbody>
-      </table>
+              </ul>
+            </div>
+          </div>
+          <div class="d-flex flex-wrap gap-1">
+            <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2 fw-semibold">PDF</span>
+          </div>
+        </div>
+      </div>
+      <?php endforeach; ?>
     </div>
   </div>
 </div>

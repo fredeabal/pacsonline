@@ -803,6 +803,21 @@ class ReportController extends BaseController
 
         $reportModel->delete((int) $report['id']);
 
+        // Eliminar también la copia PDF encapsulada por PACSLine en Orthanc para no dejar duplicados huérfanos
+        try {
+            $orthanc        = new OrthancClient();
+            $orthancStudyId = trim((string) ($study['orthanc_id'] ?? ''));
+            if ($orthancStudyId === '') {
+                $found          = $orthanc->findStudyByUid($studyUid);
+                $orthancStudyId = trim((string) ($found['ID'] ?? ''));
+            }
+            if ($orthancStudyId !== '') {
+                $orthanc->deletePacsLineEncapsulatedPdfs($orthancStudyId);
+            }
+        } catch (\Throwable $e) {
+            log_message('error', 'No se pudo eliminar el informe PDF encapsulado en DICOM para ' . $studyUid . ': ' . $e->getMessage());
+        }
+
         AuditLogModel::record(
             'report.deleted',
             $studyUid,

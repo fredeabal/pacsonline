@@ -59,7 +59,8 @@ Este documento define las fases para construir una plataforma PACS en la nube ca
 - [x] **Worklist del equipo médico:** Bandeja de casos (`ReportController`) con filtros por estado (`Pendiente`, `En revisión`, `Informado`), asignación (`Mis asignados`), modalidad, búsqueda por paciente/ID, paginación (100/pág), `PatientID` debajo del nombre y apertura directa a la ficha del caso.
 - [x] **Módulo de informes:**
   - [x] Editor de informe médico con plantillas personales y por defecto según modalidad (`TemplateController`) y borrado de informe por médico autor o administrador.
-  - [x] Generación automática de **PDF** (`ReportPdfService`) con hoja membretada A4 de **CAREMA**, datos del estudio (con fallback automático a Orthanc), código QR y firma del especialista.
+  - [x] Generación automática de **PDF** (`ReportPdfService`) con hoja membretada A4, datos del estudio (con fallback automático a Orthanc), código QR y firma del especialista.
+  - [x] Encapsulado automático opcional del informe oficial en el DICOM (`Encapsulated PDF Storage`, `Manufacturer = PACSLine`), consolidado sin duplicados en la ficha del caso (`Oficial · DICOM`), gestión completa desde *Editar DICOM* con menú de tres puntos y borrado automático en Orthanc al eliminar el informe.
 - [ ] **Notificaciones automáticas:**
   - [x] Aviso por email (SMTP configurable) al paciente con PDF adjunto al publicar el informe y al médico informante al asignarle un caso (`NotificationService`).
   - [ ] Canal opcional WhatsApp/SMS.

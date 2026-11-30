@@ -199,10 +199,20 @@
 </div>
 
 <?php
-  $hasPublishedReport = ! empty($report) && ($report['status'] ?? '') === 'reported';
-  $hasDraftReport     = ! empty($report) && ($report['status'] ?? '') !== 'reported' && $currentUser?->can('reports.review');
-  $showReportRow      = $hasPublishedReport || $hasDraftReport;
-  $dicomDocsList      = $dicomDocs ?? [];
+  $hasPublishedReport    = ! empty($report) && ($report['status'] ?? '') === 'reported';
+  $hasDraftReport        = ! empty($report) && ($report['status'] ?? '') !== 'reported' && $currentUser?->can('reports.review');
+  $showReportRow         = $hasPublishedReport || $hasDraftReport;
+  $allDicomDocs          = $dicomDocs ?? [];
+  $reportEmbeddedInDicom = false;
+  $dicomDocsList         = [];
+  foreach ($allDicomDocs as $doc) {
+      if ($hasPublishedReport && ! empty($doc['is_pacsline'])) {
+          $reportEmbeddedInDicom = true;
+          continue;
+      }
+      $dicomDocsList[] = $doc;
+  }
+  $totalDocsCount     = count($attachments) + count($dicomDocsList) + ($showReportRow ? 1 : 0);
   $canDeleteReport    = user_can_delete_report($currentUser, $report ?? null, $study ?? null);
   $canImportToReport  = $currentUser !== null
       && $currentUser->can('reports.review')
@@ -212,7 +222,7 @@
 <div class="card mb-4">
   <div class="card-header bg-primary-subtle d-flex flex-wrap justify-content-between align-items-center gap-2">
     <h5 class="mb-0 text-primary fw-semibold">Documentos clínicos (Informes / Analíticas)</h5>
-    <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2"><?= count($attachments) + count($dicomDocsList) + ($showReportRow ? 1 : 0) ?> archivos</span>
+    <span class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2"><?= $totalDocsCount ?> <?= $totalDocsCount === 1 ? 'archivo' : 'archivos' ?></span>
   </div>
 
   <div class="card-body">
@@ -252,7 +262,7 @@
                   <span class="badge bg-warning-subtle text-warning border border-warning-subtle fs-2 fw-semibold">Borrador</span>
                 <?php endif; ?>
               </td>
-              <td class="text-center text-muted small"><?= $hasPublishedReport ? 'Oficial' : 'En revisión' ?></td>
+              <td class="text-center text-muted small"><?= $hasPublishedReport ? ($reportEmbeddedInDicom ? 'Oficial · DICOM' : 'Oficial') : 'En revisión' ?></td>
               <td class="text-end pe-3" onclick="event.stopPropagation();">
                 <div class="dropdown dropstart d-inline-block">
                   <button type="button" class="btn btn-link text-muted p-1 d-inline-block border-0 shadow-none text-decoration-none" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false" title="Acciones" aria-label="Acciones">
@@ -416,7 +426,7 @@
                   <i class="ti ti-file-text text-primary me-1"></i><?= $hasPublishedReport ? 'Informe_Medico_Oficial.pdf' : 'Informe_Medico_Borrador.pdf' ?>
                 </strong>
                 <span class="text-muted small">
-                  <?= esc(format_date($report['reported_at'] ?? ($report['updated_at'] ?? null))) ?> · <?= $hasPublishedReport ? 'Oficial' : 'En revisión' ?>
+                  <?= esc(format_date($report['reported_at'] ?? ($report['updated_at'] ?? null))) ?> · <?= $hasPublishedReport ? ($reportEmbeddedInDicom ? 'Oficial · DICOM' : 'Oficial') : 'En revisión' ?>
                 </span>
               </div>
               <div class="dropdown dropstart" onclick="event.stopPropagation();">

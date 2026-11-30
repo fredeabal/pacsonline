@@ -28,8 +28,8 @@ Consulta el plan y progreso en [ROADMAP.md](./ROADMAP.md).
 ### 1. Gestión de estudios DICOM y Visor OHIF (`/studies`)
 - **Listado paginado y búsqueda en servidor** por nombre de paciente, `PatientID`, modalidad (`CT`, `MR`, `DX`, `US`, etc.), rango de fechas, centro remitente y estado de informe.
 - **Visor web integrado (OHIF Viewer)**: apertura individual o **comparación lado a lado** con estudios previos del mismo `PatientID` (`ohif_compare_url`).
-- **Subida manual de estudios** (`.dcm` / `.zip`) y **edición de etiquetas DICOM** en Orthanc (`/studies/case/<uid>/dicom`).
-- **Ficha del caso (`/studies/case/<uid>`)**: resumen clínico, asignación de médico informante, prioridad (`Normal` / `Urgente`), motivo de consulta/antecedentes, **documentos clínicos** (informe oficial o borrador, documentos DICOM encapsulados y adjuntos PDF/JPG/PNG) y tarjeta de **estudios previos del paciente** con vista rápida de informes anteriores y cita directa en antecedentes.
+- **Subida manual de estudios** (`.dcm` / `.zip`) y **edición de etiquetas DICOM** en Orthanc (`/studies/case/<uid>/dicom`), incluyendo la gestión (ver/descargar y eliminar con menú contextual de tres puntos) de todos los informes PDF encapsulados en el DICOM.
+- **Ficha del caso (`/studies/case/<uid>`)**: resumen clínico, asignación de médico informante, prioridad (`Normal` / `Urgente`), motivo de consulta/antecedentes, **documentos clínicos** (informe oficial o borrador, PDFs DICOM encapsulados externos y adjuntos PDF/JPG/PNG) y tarjeta de **estudios previos del paciente** con vista rápida de informes anteriores y cita directa en antecedentes. Si el informe oficial ya está encapsulado en el DICOM por PACSLine (`Manufacturer = PACSLine`), se muestra consolidado como una sola fila (`Oficial · DICOM`) sin duplicados, manteniendo visibles aparte los PDFs encapsulados externos (Horos u otros centros).
 
 ### 2. Informes médicos, dictado por voz y PDF (`/reports`)
 - **Worklist médico** con bandejas (`Mis asignados` / `Todos`), filtros por estado (`Pendiente`, `En revisión`, `Informado`), prioridad y acciones rápidas (editar borrador/informe, vista previa PDF, abrir OHIF y ficha del caso).
@@ -38,8 +38,9 @@ Consulta el plan y progreso en [ROADMAP.md](./ROADMAP.md).
   - Separación entre **autoría/transcripción** (`created_by_user_id`, `updated_by_user_id`) y **firma médica** (`doctor_user_id`, permiso `reports.sign` exclusivo del rol `medico`).
   - Supervisores o transcriptores pueden redactar y guardar **borradores** (`in_review`), pero **solo el médico asignado** (o un usuario con rol `medico` si no hay asignación previa) puede **firmar y publicar**.
   - Un informe publicado queda bloqueado frente a ediciones de terceros; solo el médico firmante puede modificarlo.
-- **Generación de PDF (`ReportPdfService`)**:
+- **Generación de PDF (`ReportPdfService`) y encapsulado DICOM (`Encapsulated PDF Storage`)**:
   - Cabecera corporativa con logo **pacsline**, tarjeta de datos del estudio (`NOMBRE`, `ESTUDIO`, `REFERIDO`, `N°`, `FECHA`), código QR para acceso directo a imágenes DICOM, firma digitalizada del médico (solo en informes publicados), pie de página con numeración (`Página X de Y`) y marca de agua diagonal **BORRADOR** en informes no publicados.
+  - Encapsulado automático opcional (`Pacs.attachReportPdf`) del PDF publicado como instancia DICOM (`Modality = DOC`, `Manufacturer = PACSLine`) en Orthanc, con reemplazo automático al republicar y eliminación automática de la instancia encapsulada al borrar el informe oficial (sin afectar PDFs externos).
 
 ### 3. Compartición segura y portal de paciente (`/studies/patient-access`, `/paciente/<token>`)
 - Generación de **enlace único + PIN** (hasheado) con caducidad configurable (`24h`, `7d`, `30d` o sin caducidad) y revocación manual.

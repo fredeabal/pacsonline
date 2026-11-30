@@ -783,7 +783,7 @@ class OrthancClient
     /**
      * Lista los documentos PDF encapsulados (Modality=DOC / Encapsulated PDF) de un estudio.
      *
-     * @return list<array{instance_id: string, title: string, date: string, size: int|null}>
+     * @return list<array{instance_id: string, title: string, date: string, size: int|null, is_pacsline: bool}>
      */
     public function findStudyDicomDocuments(array $orthancStudyInfo, ?array $seriesList = null): array
     {
@@ -830,19 +830,73 @@ class OrthancClient
                     $date = $seriesDate !== '' ? $seriesDate : trim((string) ($orthancStudyInfo['MainDicomTags']['StudyDate'] ?? ''));
                 }
 
-                $instMeta = $this->getInstance($instanceId);
-                $fileSize = isset($instMeta['FileSize']) ? (int) $instMeta['FileSize'] : null;
+                $manufacturer = trim((string) ($tags['Manufacturer'] ?? ''));
+                $instMeta     = $this->getInstance($instanceId);
+                $fileSize     = isset($instMeta['FileSize']) ? (int) $instMeta['FileSize'] : null;
 
                 $documents[] = [
                     'instance_id' => $instanceId,
                     'title'       => $title,
                     'date'        => $date,
                     'size'        => $fileSize,
+                    'is_pacsline' => $manufacturer === 'PACSLine',
                 ];
             }
         }
 
         return $documents;
+    }
+
+    /**
+     * Elimina las instancias PDF encapsuladas generadas por PACSLine (Manufacturer = PACSLine)
+     * dentro de un estudio en Orthanc. Si se indica $documentTitle, filtra por ese título.
+     */
+    public function deletePacsLineEncapsulatedPdfs(string $orthancStudyId, ?string $documentTitle = null): int
+    {
+        $orthancStudyId = trim($orthancStudyId);
+        if ($orthancStudyId === '') {
+            return 0;
+        }
+
+        $deleted   = 0;
+        $studyInfo = $this->getStudy($orthancStudyId);
+        if ($studyInfo === null) {
+            return 0;
+        }
+
+        $seriesList = $this->getStudySeries($studyInfo);
+        foreach ($seriesList as $series) {
+            if (! is_array($series)) {
+                continue;
+            }
+            if (strtoupper(trim((string) ($series['MainDicomTags']['Modality'] ?? ''))) !== 'DOC') {
+                continue;
+            }
+            foreach (($series['Instances'] ?? []) as $instId) {
+                if (! is_string($instId) || $instId === '') {
+                    continue;
+                }
+                $tags = $this->getInstanceSimplifiedTags($instId);
+                if ($tags === null) {
+                    continue;
+                }
+                $manufacturer = trim((string) ($tags['Manufacturer'] ?? ''));
+                if ($manufacturer !== 'PACSLine') {
+                    continue;
+                }
+                if ($documentTitle !== null) {
+                    $title = trim((string) ($tags['DocumentTitle'] ?? ''));
+                    if ($title !== $documentTitle && $title !== $documentTitle . '.pdf') {
+                        continue;
+                    }
+                }
+                if ($this->deleteInstance($instId)) {
+                    $deleted++;
+                }
+            }
+        }
+
+        return $deleted;
     }
 
     /**
@@ -863,32 +917,7 @@ class OrthancClient
 
         // Eliminar instancia previa generada por PACSLine para evitar duplicados al re-publicar
         try {
-            $studyInfo = $this->getStudy($orthancStudyId);
-            if ($studyInfo !== null) {
-                $seriesList = $this->getStudySeries($studyInfo);
-                foreach ($seriesList as $series) {
-                    if (! is_array($series)) {
-                        continue;
-                    }
-                    if (strtoupper(trim((string) ($series['MainDicomTags']['Modality'] ?? ''))) !== 'DOC') {
-                        continue;
-                    }
-                    foreach (($series['Instances'] ?? []) as $instId) {
-                        if (! is_string($instId) || $instId === '') {
-                            continue;
-                        }
-                        $tags = $this->getInstanceSimplifiedTags($instId);
-                        if ($tags === null) {
-                            continue;
-                        }
-                        $manufacturer = trim((string) ($tags['Manufacturer'] ?? ''));
-                        $title        = trim((string) ($tags['DocumentTitle'] ?? ''));
-                        if ($manufacturer === 'PACSLine' && ($title === $documentTitle || $title === $documentTitle . '.pdf')) {
-                            $this->deleteInstance($instId);
-                        }
-                    }
-                }
-            }
+            $this->deletePacsLineEncapsulatedPdfs($orthancStudyId, $documentTitle);
         } catch (\Throwable) {
             // Continuar con la creación aunque la limpieza previa falle
         }

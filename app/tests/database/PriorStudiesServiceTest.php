@@ -106,11 +106,9 @@ final class PriorStudiesServiceTest extends CIUnitTestCase
         $this->assertSame($priorC1Uid, $globalPriors[0]['uid']);
         $this->assertSame('MR', $globalPriors[0]['modality']);
         $this->assertTrue($globalPriors[0]['can_view_report']);
-        $this->assertSame('Sin lesiones agudas.', $globalPriors[0]['report']['impression']);
 
         $this->assertSame($priorC2Uid, $globalPriors[1]['uid']);
         $this->assertFalse($globalPriors[1]['can_view_report']);
-        $this->assertNull($globalPriors[1]['report']);
 
         // 2. Usuario restringido al centro 1: solo ve el estudio del centro 1
         $mockScoped = (new QueuedMockCURLRequest())->queueJson(200, $orthancPayload);

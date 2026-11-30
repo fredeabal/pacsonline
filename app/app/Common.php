@@ -559,3 +559,47 @@ if (! function_exists('user_can_modify_report')) {
         return true;
     }
 }
+
+if (! function_exists('user_can_delete_report')) {
+    /**
+     * Comprueba si el usuario puede eliminar un informe médico:
+     * - Administradores (`users.manage`), siempre que tengan acceso al estudio.
+     * - En informes firmados (`reported`): solo el médico firmante (`doctor_user_id`).
+     * - En borradores (`draft`/`in_review`): el creador/editor del borrador o el médico asignado al estudio.
+     *
+     * @param array<string, mixed>|null $report
+     * @param array<string, mixed>|null $study
+     */
+    function user_can_delete_report(?object $user, ?array $report, ?array $study = null): bool
+    {
+        if ($user === null || $report === null || ! method_exists($user, 'can')) {
+            return false;
+        }
+
+        if (! user_can_access_study($user, $study)) {
+            return false;
+        }
+
+        if ($user->can('users.manage')) {
+            return true;
+        }
+
+        if (! $user->can('reports.review')) {
+            return false;
+        }
+
+        $userId = (int) ($user->id ?? 0);
+        if ($userId <= 0) {
+            return false;
+        }
+
+        if (($report['status'] ?? '') === 'reported') {
+            return (int) ($report['doctor_user_id'] ?? 0) === $userId;
+        }
+
+        return (int) ($report['doctor_user_id'] ?? 0) === $userId
+            || (int) ($report['created_by_user_id'] ?? 0) === $userId
+            || (int) ($report['updated_by_user_id'] ?? 0) === $userId
+            || (int) ($study['assigned_doctor_id'] ?? 0) === $userId;
+    }
+}

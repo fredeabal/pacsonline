@@ -112,7 +112,9 @@ $routes->group('', ['filter' => 'session'], static function ($routes) {
     $routes->post('centers/delete/(:num)', [CenterController::class, 'delete']);
     $routes->get('audit', [AuditController::class, 'index']);
     $routes->get('settings', [SettingController::class, 'index']);
+    $routes->post('settings/pacs', [SettingController::class, 'savePacs']);
     $routes->post('settings/smtp', [SettingController::class, 'saveSmtp']);
+    $routes->post('settings/smtp-options', [SettingController::class, 'saveSmtpOptions']);
     $routes->post('settings/test-email', [SettingController::class, 'testEmail']);
     $routes->post('settings/ai', [SettingController::class, 'saveAi']);
     $routes->post('settings/test-ai', [SettingController::class, 'testAi']);

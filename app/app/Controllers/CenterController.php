@@ -350,7 +350,7 @@ class CenterController extends BaseController
         $canSend    = ! empty($center['can_send']) && ! empty($center['dicom_host']) && ! empty($center['dicom_port']);
 
         if ($isActive && $canSend) {
-            $res = $orthanc->putModality($modalityId, [
+            $res = $orthanc->ensureModality($modalityId, [
                 'AET'        => (string) $center['ae_title'],
                 'Host'       => (string) $center['dicom_host'],
                 'Port'       => (int) $center['dicom_port'],
@@ -366,7 +366,7 @@ class CenterController extends BaseController
 
         if ($isActive && $canReceive) {
             // Centro habilitado solo para enviar estudios hacia nuestro PACS (sin destino C-STORE saliente)
-            $res = $orthanc->putModality($modalityId, [
+            $res = $orthanc->ensureModality($modalityId, [
                 'AET'        => (string) $center['ae_title'],
                 'Host'       => '0.0.0.0',
                 'Port'       => 104,

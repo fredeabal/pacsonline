@@ -61,6 +61,9 @@ class SettingController extends BaseController
             'auditFilters'      => $auditFilters,
             'ai'                => (new AiAssistantService())->getConfig(),
             'aiPresets'         => AiAssistantService::cloudPresets(),
+            'pacs'              => [
+                'attachReportPdf' => (bool) $settings->get('Pacs.attachReportPdf'),
+            ],
             'smtp'         => [
                 'enabled'   => (bool) $settings->get('Smtp.enabled'),
                 'host'      => (string) ($settings->get('Smtp.host') ?? ''),
@@ -72,6 +75,31 @@ class SettingController extends BaseController
                 'fromName'  => (string) ($settings->get('Smtp.fromName') ?? 'PACSLine'),
             ],
         ]);
+    }
+
+    /////////////////////////////////////////////////////////////////////////////
+    // Guarda las opciones y automatizaciones del servidor PACS.               //
+    /////////////////////////////////////////////////////////////////////////////
+    public function savePacs(): RedirectResponse
+    {
+        if (! auth()->user()?->can('settings.manage')) {
+            return redirect()->to('/')->with('error', 'Sin permiso.');
+        }
+
+        $settings        = service('settings');
+        $attachReportPdf = (bool) $this->request->getPost('attach_report_pdf');
+
+        $settings->set('Pacs.attachReportPdf', $attachReportPdf);
+
+        AuditLogModel::record(
+            'settings.pacs_updated',
+            null,
+            null,
+            'Opciones PACS actualizadas (adjuntar informe PDF DICOM: ' . ($attachReportPdf ? 'activado' : 'desactivado') . ')',
+            $this->request
+        );
+
+        return redirect()->to('/settings?tab=pacs')->with('message', 'Opciones del PACS guardadas.');
     }
 
     /////////////////////////////////////////////////////////////////////////////
@@ -121,7 +149,6 @@ class SettingController extends BaseController
         $data     = $this->validator->getValidated();
         $settings = service('settings');
 
-        $settings->set('Smtp.enabled', (bool) $this->request->getPost('enabled'));
         $settings->set('Smtp.host', $data['host']);
         $settings->set('Smtp.port', (int) $data['port']);
         $settings->set('Smtp.user', $data['user']);
@@ -135,6 +162,31 @@ class SettingController extends BaseController
         AuditLogModel::record('settings.smtp_updated', null, null, 'Configuración SMTP actualizada', $this->request);
 
         return redirect()->to('/settings?tab=smtp')->with('message', 'Configuración SMTP guardada.');
+    }
+
+    /////////////////////////////////////////////////////////////////////////////
+    // Guarda las opciones de notificaciones por correo.                       //
+    /////////////////////////////////////////////////////////////////////////////
+    public function saveSmtpOptions(): RedirectResponse
+    {
+        if (! auth()->user()?->can('settings.manage')) {
+            return redirect()->to('/')->with('error', 'Sin permiso.');
+        }
+
+        $settings = service('settings');
+        $enabled  = (bool) $this->request->getPost('enabled');
+
+        $settings->set('Smtp.enabled', $enabled);
+
+        AuditLogModel::record(
+            'settings.smtp_options_updated',
+            null,
+            null,
+            'Opciones de correo actualizadas (notificación automática al paciente: ' . ($enabled ? 'activada' : 'desactivada') . ')',
+            $this->request
+        );
+
+        return redirect()->to('/settings?tab=smtp')->with('message', 'Opciones de correo guardadas.');
     }
 
     /////////////////////////////////////////////////////////////////////////////

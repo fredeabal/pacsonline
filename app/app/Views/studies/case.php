@@ -203,10 +203,7 @@
   $hasDraftReport     = ! empty($report) && ($report['status'] ?? '') !== 'reported' && $currentUser?->can('reports.review');
   $showReportRow      = $hasPublishedReport || $hasDraftReport;
   $dicomDocsList      = $dicomDocs ?? [];
-  $canDeleteReport    = $currentUser !== null && (
-      $currentUser->can('studies.delete')
-      || ($currentUser->can('reports.review') && (int) ($report['doctor_user_id'] ?? 0) === (int) $currentUser->id)
-  );
+  $canDeleteReport    = user_can_delete_report($currentUser, $report ?? null, $study ?? null);
   $canImportToReport  = $currentUser !== null
       && $currentUser->can('reports.review')
       && user_can_modify_report($currentUser, $report ?? null, $study ?? null);
@@ -588,9 +585,8 @@
 </div>
 
 <?= view('studies/_priors_card', [
-    'studyUid'       => $studyUid,
-    'priorStudies'   => $priorStudies ?? [],
-    'isReportEditor' => false,
+    'studyUid'     => $studyUid,
+    'priorStudies' => $priorStudies ?? [],
 ]) ?>
 
 <?php if ($currentUser?->can('studies.attachments')): ?>

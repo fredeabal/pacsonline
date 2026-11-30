@@ -119,14 +119,16 @@
 </div>
 
 <?= view('studies/_priors_card', [
-    'studyUid'       => $studyUid,
-    'priorStudies'   => $priorStudies ?? [],
-    'isReportEditor' => true,
+    'studyUid'     => $studyUid,
+    'priorStudies' => $priorStudies ?? [],
 ]) ?>
 
 <div class="card">
   <div class="card-header bg-primary-subtle d-flex flex-wrap align-items-center justify-content-between gap-2">
-    <h5 class="mb-0 text-primary fw-semibold">Editor de informe médico</h5>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <h5 class="mb-0 text-primary fw-semibold">Editor de informe médico</h5>
+      <span id="autosaveStatus" class="badge bg-body text-primary border border-primary-subtle fw-semibold py-1 px-2 d-none" style="font-size: 0.7rem;"></span>
+    </div>
     <div class="d-flex align-items-center gap-2">
       <span id="voiceStatus" class="small text-muted d-none"></span>
       <button type="button" id="voiceBtn" class="btn btn-sm btn-primary text-nowrap" title="Dictar por voz (Alt+M)">
@@ -135,6 +137,22 @@
     </div>
   </div>
   <div class="card-body">
+    <div id="localDraftBanner" class="alert alert-warning d-none py-2 px-3 mb-3" role="alert">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <div class="small d-flex align-items-center gap-2">
+          <i class="ti ti-history fs-5"></i>
+          <span id="localDraftBannerText">Se encontró un borrador local más reciente sin guardar en este navegador.</span>
+        </div>
+        <div class="d-flex gap-2">
+          <button type="button" class="btn btn-sm btn-warning" id="restoreLocalDraftBtn">
+            <i class="ti ti-restore me-1"></i> Restaurar
+          </button>
+          <button type="button" class="btn btn-sm btn-outline-warning" id="discardLocalDraftBtn">
+            Descartar
+          </button>
+        </div>
+      </div>
+    </div>
     <form action="<?= base_url('reports/save/' . urlencode($studyUid)) ?>" method="post">
       <?= csrf_field() ?>
 
@@ -210,10 +228,7 @@
         <?php endif; ?>
         <?php
           $currentUser     = auth()->user();
-          $canDeleteReport = $report !== null && $currentUser !== null && (
-              $currentUser->can('users.manage')
-              || ($currentUser->can('reports.review') && (int) ($report['doctor_user_id'] ?? 0) === (int) $currentUser->id)
-          );
+          $canDeleteReport = user_can_delete_report($currentUser, $report ?? null, $study ?? null);
         ?>
         <?php if ($canDeleteReport): ?>
           <button type="button" id="deleteReportBtn" class="btn btn-sm btn-danger">
@@ -409,7 +424,72 @@
   const findingsTa   = document.getElementById('findings');
   const impressionTa = document.getElementById('impression');
   const editorEl     = document.getElementById('report_editor');
-  let reportQuill    = null;
+  const autosaveStatusEl = document.getElementById('autosaveStatus');
+  const localDraftBanner = document.getElementById('localDraftBanner');
+  const localDraftBannerText = document.getElementById('localDraftBannerText');
+  const restoreLocalDraftBtn = document.getElementById('restoreLocalDraftBtn');
+  const discardLocalDraftBtn = document.getElementById('discardLocalDraftBtn');
+  const draftStorageKey = <?= json_encode('pacsline_report_draft_' . (int) auth()->id() . '_' . $studyUid) ?>;
+  let reportQuill     = null;
+  let initialSnapshot = '';
+  let isDirty         = false;
+  let isSubmitting    = false;
+  let autosaveTimer   = null;
+
+  function clearLocalDraft() {
+    try {
+      localStorage.removeItem(draftStorageKey);
+    } catch (e) {}
+  }
+
+  function setAutosaveBadge(text) {
+    if (!autosaveStatusEl) return;
+    if (!text) {
+      autosaveStatusEl.textContent = '';
+      autosaveStatusEl.classList.add('d-none');
+      return;
+    }
+    autosaveStatusEl.textContent = text;
+    autosaveStatusEl.classList.remove('d-none');
+  }
+
+  function saveLocalDraftNow() {
+    if (!reportQuill || isSubmitting) return;
+    const currentHtml = reportQuill.root.innerHTML;
+    if (currentHtml === initialSnapshot) {
+      isDirty = false;
+      clearLocalDraft();
+      setAutosaveBadge('');
+      return;
+    }
+    isDirty = true;
+    try {
+      localStorage.setItem(draftStorageKey, JSON.stringify({
+        html: currentHtml,
+        savedAt: Date.now(),
+      }));
+      const now = new Date();
+      const hh  = String(now.getHours()).padStart(2, '0');
+      const mm  = String(now.getMinutes()).padStart(2, '0');
+      setAutosaveBadge('Borrador local ' + hh + ':' + mm);
+    } catch (e) {
+      setAutosaveBadge('Cambios sin guardar');
+    }
+  }
+
+  function scheduleLocalAutosave() {
+    if (!reportQuill || isSubmitting) return;
+    isDirty = reportQuill.root.innerHTML !== initialSnapshot;
+    if (!isDirty) {
+      clearTimeout(autosaveTimer);
+      clearLocalDraft();
+      setAutosaveBadge('');
+      return;
+    }
+    setAutosaveBadge('Cambios sin guardar…');
+    clearTimeout(autosaveTimer);
+    autosaveTimer = setTimeout(saveLocalDraftNow, 1200);
+  }
 
   function syncUnifiedToTextareas() {
     if (!reportQuill) return;
@@ -441,8 +521,66 @@
     );
     reportQuill.clipboard.dangerouslyPasteHTML(initialHtml);
     syncUnifiedToTextareas();
+    initialSnapshot = reportQuill.root.innerHTML;
 
-    reportQuill.on('text-change', syncUnifiedToTextareas);
+    // Comprobar si existe un borrador local más reciente (< 7 días)
+    try {
+      const rawSaved = localStorage.getItem(draftStorageKey);
+      if (rawSaved) {
+        const parsed = JSON.parse(rawSaved);
+        const maxAgeMs = 7 * 24 * 60 * 60 * 1000;
+        const isFresh = parsed && typeof parsed.html === 'string' && parsed.html.trim() !== ''
+          && parsed.html !== initialSnapshot
+          && (!parsed.savedAt || (Date.now() - parsed.savedAt) < maxAgeMs);
+
+        if (isFresh && localDraftBanner) {
+          if (parsed.savedAt && localDraftBannerText) {
+            const d = new Date(parsed.savedAt);
+            const label = d.toLocaleDateString('es-ES') + ' ' + d.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+            localDraftBannerText.textContent = 'Se encontró un borrador local sin guardar (' + label + ').';
+          }
+          localDraftBanner.classList.remove('d-none');
+
+          if (restoreLocalDraftBtn) {
+            restoreLocalDraftBtn.addEventListener('click', function() {
+              reportQuill.clipboard.dangerouslyPasteHTML(parsed.html);
+              syncUnifiedToTextareas();
+              isDirty = reportQuill.root.innerHTML !== initialSnapshot;
+              setAutosaveBadge('Borrador local restaurado');
+              localDraftBanner.classList.add('d-none');
+            });
+          }
+          if (discardLocalDraftBtn) {
+            discardLocalDraftBtn.addEventListener('click', function() {
+              clearLocalDraft();
+              localDraftBanner.classList.add('d-none');
+            });
+          }
+        } else {
+          clearLocalDraft();
+        }
+      }
+    } catch (e) {}
+
+    reportQuill.on('text-change', function() {
+      syncUnifiedToTextareas();
+      scheduleLocalAutosave();
+    });
+  }
+
+  window.addEventListener('beforeunload', function(e) {
+    if (isDirty && !isSubmitting) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
+  if (deleteReportForm) {
+    deleteReportForm.addEventListener('submit', function() {
+      isSubmitting = true;
+      isDirty = false;
+      clearLocalDraft();
+    });
   }
 
   // Sincronizar y validar al enviar el formulario
@@ -469,21 +607,72 @@
         // Si el médico escribió fuera de la sección Hallazgos, guardar todo el contenido para no bloquear el envío
         findingsTa.value = reportQuill.root.innerHTML;
       }
+
+      isSubmitting = true;
+      isDirty = false;
+      clearTimeout(autosaveTimer);
+      clearLocalDraft();
     });
   }
 
   const templateSelect = document.getElementById('templateSelect');
   if (templateSelect) {
+    const resetTemplateSelect = function() {
+      templateSelect.value = '';
+      if (window.jQuery && window.jQuery(templateSelect).data('select2')) {
+        window.jQuery(templateSelect).val('').trigger('change.select2');
+      }
+    };
+
+    const applySelectedTemplate = function(findingsVal, impressionVal) {
+      if (!reportQuill) return;
+      const current = splitUnifiedHtml(reportQuill.root.innerHTML);
+      const newHtml = composeUnifiedHtml(current.clinical_history, findingsVal, impressionVal);
+      reportQuill.clipboard.dangerouslyPasteHTML(newHtml);
+      syncUnifiedToTextareas();
+      scheduleLocalAutosave();
+    };
+
     templateSelect.addEventListener('change', function() {
       const opt = templateSelect.options[templateSelect.selectedIndex];
-      if (!opt || !opt.value) return;
+      if (!opt || !opt.value || !reportQuill) return;
       const findingsVal   = opt.getAttribute('data-findings') || '';
       const impressionVal = opt.getAttribute('data-impression') || '';
-      if (reportQuill) {
-        const current = splitUnifiedHtml(reportQuill.root.innerHTML);
-        const newHtml = composeUnifiedHtml(current.clinical_history, findingsVal, impressionVal);
-        reportQuill.clipboard.dangerouslyPasteHTML(newHtml);
-        syncUnifiedToTextareas();
+
+      const current = splitUnifiedHtml(reportQuill.root.innerHTML);
+      const tmp = document.createElement('div');
+      tmp.innerHTML = (current.findings || '') + ' ' + (current.impression || '');
+      const hasExistingBody = (tmp.textContent || '').trim().length > 0;
+
+      if (!hasExistingBody) {
+        applySelectedTemplate(findingsVal, impressionVal);
+        return;
+      }
+
+      if (typeof Swal !== 'undefined') {
+        Swal.fire({
+          icon: 'warning',
+          title: '¿Reemplazar contenido actual?',
+          text: 'Al aplicar esta plantilla se sobrescribirán los hallazgos y la conclusión actuales (se conservan los antecedentes clínicos).',
+          showCancelButton: true,
+          confirmButtonText: 'Sí, aplicar plantilla',
+          cancelButtonText: 'Cancelar',
+          customClass: {
+            confirmButton: 'btn btn-primary me-2',
+            cancelButton: 'btn btn-dark'
+          },
+          buttonsStyling: false
+        }).then(function(result) {
+          if (result.isConfirmed) {
+            applySelectedTemplate(findingsVal, impressionVal);
+          } else {
+            resetTemplateSelect();
+          }
+        });
+      } else if (confirm('¿Reemplazar los hallazgos y la conclusión actuales con esta plantilla?')) {
+        applySelectedTemplate(findingsVal, impressionVal);
+      } else {
+        resetTemplateSelect();
       }
     });
   }

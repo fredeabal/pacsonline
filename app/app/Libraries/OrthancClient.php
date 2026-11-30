@@ -457,6 +457,162 @@ class OrthancClient
     }
 
     /**
+     * Obtiene múltiples estudios desde Orthanc en paralelo (curl_multi) preservando el orden recibido.
+     * Usa primero `orthanc_id` cuando está disponible y realiza fallback por `StudyInstanceUID` solo
+     * para los elementos que no se encuentren o no tengan `orthanc_id`.
+     *
+     * @param list<array{uid: string, orthanc_id?: string}> $items
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function getStudiesBatch(array $items): array
+    {
+        if ($items === []) {
+            return [];
+        }
+
+        $resolved     = [];
+        $fallbackUids = [];
+
+        // 1) Consulta paralela por orthanc_id
+        $mh      = curl_multi_init();
+        $handles = [];
+
+        foreach ($items as $idx => $item) {
+            $uid = trim((string) ($item['uid'] ?? ''));
+            $oid = trim((string) ($item['orthanc_id'] ?? ''));
+            if ($uid === '' && $oid === '') {
+                continue;
+            }
+
+            if ($oid === '') {
+                $fallbackUids[$idx] = $uid;
+                continue;
+            }
+
+            $url = $this->baseUrl . '/studies/' . rawurlencode($oid) . '?requestedTags=ModalitiesInStudy';
+            $ch  = curl_init($url);
+            if ($ch === false) {
+                if ($uid !== '') {
+                    $fallbackUids[$idx] = $uid;
+                }
+                continue;
+            }
+
+            $opts = [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_CONNECTTIMEOUT => 3,
+                CURLOPT_TIMEOUT        => 8,
+            ];
+            if ($this->username !== null && $this->password !== null) {
+                $opts[CURLOPT_HTTPAUTH] = CURLAUTH_BASIC;
+                $opts[CURLOPT_USERPWD]  = $this->username . ':' . $this->password;
+            }
+
+            curl_setopt_array($ch, $opts);
+            curl_multi_add_handle($mh, $ch);
+            $handles[$idx] = ['ch' => $ch, 'uid' => $uid];
+        }
+
+        if ($handles !== []) {
+            $active = null;
+            do {
+                $status = curl_multi_exec($mh, $active);
+                if ($active && $status === CURLM_OK) {
+                    curl_multi_select($mh, 0.1);
+                }
+            } while ($active && $status === CURLM_OK);
+
+            foreach ($handles as $idx => $entry) {
+                $ch       = $entry['ch'];
+                $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                $body     = (string) curl_multi_getcontent($ch);
+                curl_multi_remove_handle($mh, $ch);
+                curl_close($ch);
+
+                if ($httpCode === 200 && $body !== '') {
+                    $decoded = json_decode($body, true);
+                    if (is_array($decoded)) {
+                        $resolved[$idx] = $decoded;
+                        continue;
+                    }
+                }
+
+                if ($entry['uid'] !== '') {
+                    $fallbackUids[$idx] = $entry['uid'];
+                }
+            }
+        }
+        curl_multi_close($mh);
+
+        // 2) Fallback paralelo por StudyInstanceUID (/tools/find) solo para los faltantes
+        if ($fallbackUids !== []) {
+            $mh2      = curl_multi_init();
+            $handles2 = [];
+
+            foreach ($fallbackUids as $idx => $uid) {
+                $ch = curl_init($this->baseUrl . '/tools/find');
+                if ($ch === false) {
+                    continue;
+                }
+
+                $payload = json_encode([
+                    'Level'         => 'Study',
+                    'Expand'        => true,
+                    'Query'         => ['StudyInstanceUID' => $uid],
+                    'RequestedTags' => ['ModalitiesInStudy'],
+                ]);
+
+                $opts = [
+                    CURLOPT_POST           => true,
+                    CURLOPT_POSTFIELDS     => $payload,
+                    CURLOPT_HTTPHEADER     => ['Content-Type: application/json'],
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_CONNECTTIMEOUT => 3,
+                    CURLOPT_TIMEOUT        => 8,
+                ];
+                if ($this->username !== null && $this->password !== null) {
+                    $opts[CURLOPT_HTTPAUTH] = CURLAUTH_BASIC;
+                    $opts[CURLOPT_USERPWD]  = $this->username . ':' . $this->password;
+                }
+
+                curl_setopt_array($ch, $opts);
+                curl_multi_add_handle($mh2, $ch);
+                $handles2[$idx] = $ch;
+            }
+
+            if ($handles2 !== []) {
+                $active = null;
+                do {
+                    $status = curl_multi_exec($mh2, $active);
+                    if ($active && $status === CURLM_OK) {
+                        curl_multi_select($mh2, 0.1);
+                    }
+                } while ($active && $status === CURLM_OK);
+
+                foreach ($handles2 as $idx => $ch) {
+                    $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+                    $body     = (string) curl_multi_getcontent($ch);
+                    curl_multi_remove_handle($mh2, $ch);
+                    curl_close($ch);
+
+                    if ($httpCode === 200 && $body !== '') {
+                        $decoded = json_decode($body, true);
+                        if (is_array($decoded) && isset($decoded[0]) && is_array($decoded[0])) {
+                            $resolved[$idx] = $decoded[0];
+                        }
+                    }
+                }
+            }
+            curl_multi_close($mh2);
+        }
+
+        ksort($resolved);
+
+        return array_values($resolved);
+    }
+
+    /**
      * Busca un estudio en Orthanc directamente por StudyInstanceUID (/tools/find).
      */
     public function findStudyByUid(string $studyInstanceUid): ?array
@@ -687,6 +843,106 @@ class OrthancClient
         }
 
         return $documents;
+    }
+
+    /**
+     * Encapsula un PDF como instancia DICOM (Encapsulated PDF Storage) dentro de un estudio existente en Orthanc.
+     * Si ya existe un informe previo generado por PACSLine con el mismo título en el estudio, lo reemplaza.
+     *
+     * @return array{ok: bool, instance_id: ?string, error: ?string}
+     */
+    public function attachEncapsulatedPdf(
+        string $orthancStudyId,
+        string $pdfBytes,
+        string $documentTitle = 'Informe_Medico_DICOM'
+    ): array {
+        $orthancStudyId = trim($orthancStudyId);
+        if ($orthancStudyId === '' || $pdfBytes === '') {
+            return ['ok' => false, 'instance_id' => null, 'error' => 'Estudio o PDF vacío.'];
+        }
+
+        // Eliminar instancia previa generada por PACSLine para evitar duplicados al re-publicar
+        try {
+            $studyInfo = $this->getStudy($orthancStudyId);
+            if ($studyInfo !== null) {
+                $seriesList = $this->getStudySeries($studyInfo);
+                foreach ($seriesList as $series) {
+                    if (! is_array($series)) {
+                        continue;
+                    }
+                    if (strtoupper(trim((string) ($series['MainDicomTags']['Modality'] ?? ''))) !== 'DOC') {
+                        continue;
+                    }
+                    foreach (($series['Instances'] ?? []) as $instId) {
+                        if (! is_string($instId) || $instId === '') {
+                            continue;
+                        }
+                        $tags = $this->getInstanceSimplifiedTags($instId);
+                        if ($tags === null) {
+                            continue;
+                        }
+                        $manufacturer = trim((string) ($tags['Manufacturer'] ?? ''));
+                        $title        = trim((string) ($tags['DocumentTitle'] ?? ''));
+                        if ($manufacturer === 'PACSLine' && ($title === $documentTitle || $title === $documentTitle . '.pdf')) {
+                            $this->deleteInstance($instId);
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            // Continuar con la creación aunque la limpieza previa falle
+        }
+
+        try {
+            $payload = [
+                'Parent' => $orthancStudyId,
+                'Tags'   => [
+                    'Modality'          => 'DOC',
+                    'SeriesDescription' => 'Informe Medico PDF',
+                    'DocumentTitle'     => $documentTitle,
+                    'SeriesNumber'      => '999',
+                    'InstanceNumber'    => '1',
+                    'ContentDate'       => date('Ymd'),
+                    'ContentTime'       => date('His'),
+                    'Manufacturer'      => 'PACSLine',
+                ],
+                'Content' => 'data:application/pdf;base64,' . base64_encode($pdfBytes),
+            ];
+
+            $res = $this->http->request(
+                'POST',
+                $this->baseUrl . '/tools/create-dicom',
+                $this->requestOptions([
+                    'json'    => $payload,
+                    'timeout' => 30,
+                ])
+            );
+
+            $status = $res->getStatusCode();
+            $raw    = (string) $res->getBody();
+            if ($status < 200 || $status >= 300) {
+                return [
+                    'ok'          => false,
+                    'instance_id' => null,
+                    'error'       => $this->extractOrthancError($raw, $status),
+                ];
+            }
+
+            $decoded    = json_decode($raw, true);
+            $instanceId = is_array($decoded) ? trim((string) ($decoded['ID'] ?? '')) : '';
+
+            return [
+                'ok'          => true,
+                'instance_id' => $instanceId !== '' ? $instanceId : null,
+                'error'       => null,
+            ];
+        } catch (\Throwable $e) {
+            return [
+                'ok'          => false,
+                'instance_id' => null,
+                'error'       => $e->getMessage(),
+            ];
+        }
     }
 
     private function getJson(string $path): ?array
@@ -1213,6 +1469,67 @@ class OrthancClient
                 'error'  => $e->getMessage(),
             ];
         }
+    }
+
+    /**
+     * Garantiza que una modalidad DICOM exista en Orthanc con la configuración indicada.
+     * Si ya está registrada con los mismos valores, evita ejecutar PUT /modalities/{id}
+     * (que escribe en base de datos y puede bloquearse bajo carga pesada de importación).
+     *
+     * @param array<string, mixed> $config
+     *
+     * @return array{ok: bool, status: int, data: ?array<string, mixed>, error: ?string}
+     */
+    public function ensureModality(string $modalityId, array $config): array
+    {
+        if (trim($modalityId) === '') {
+            return [
+                'ok'     => false,
+                'status' => 0,
+                'data'   => null,
+                'error'  => 'ID de modalidad vacío.',
+            ];
+        }
+
+        $listed = $this->listModalities(true);
+        if (! empty($listed['ok']) && isset($listed['data'][$modalityId]) && is_array($listed['data'][$modalityId])) {
+            $existing = $listed['data'][$modalityId];
+            $matches  = true;
+
+            foreach ($config as $key => $expected) {
+                if (! array_key_exists($key, $existing)) {
+                    $matches = false;
+                    break;
+                }
+
+                $actual = $existing[$key];
+                if ($key === 'Port') {
+                    if ((int) $actual !== (int) $expected) {
+                        $matches = false;
+                        break;
+                    }
+                } elseif (is_bool($expected)) {
+                    if ((bool) $actual !== $expected) {
+                        $matches = false;
+                        break;
+                    }
+                } elseif ((string) $actual !== (string) $expected) {
+                    $matches = false;
+                    break;
+                }
+            }
+
+            if ($matches) {
+                return [
+                    'ok'     => true,
+                    'status' => 200,
+                    'data'   => $existing,
+                    'error'  => null,
+                ];
+            }
+        }
+
+        return $this->putModality($modalityId, $config);
     }
 
     /**

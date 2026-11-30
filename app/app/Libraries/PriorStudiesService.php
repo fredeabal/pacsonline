@@ -70,31 +70,22 @@ class PriorStudiesService
             $merged = merge_local_study_metadata($raw, $record);
             $report = $reportsByUid[$uid] ?? null;
 
-            $reportStatus       = $report !== null ? (string) ($report['status'] ?? 'pending') : 'pending';
-            $hasPublishedReport = $reportStatus === 'reported';
-            $canViewReport      = $report !== null && ($hasPublishedReport || $canReview);
+            $reportStatus  = $report !== null ? (string) ($report['status'] ?? 'pending') : 'pending';
+            $canViewReport = $report !== null && ($reportStatus === 'reported' || $canReview);
 
             $accession    = trim((string) ($merged['MainDicomTags']['AccessionNumber'] ?? ''));
             $dicomStudyId = trim((string) ($merged['MainDicomTags']['StudyID'] ?? ''));
 
             $priors[] = [
-                'uid'                  => $uid,
-                'orthanc_id'           => (string) ($merged['ID'] ?? ''),
-                'study_date'           => (string) ($merged['MainDicomTags']['StudyDate'] ?? ''),
-                'modality'             => extract_study_modality($merged),
-                'description'          => (string) ($merged['MainDicomTags']['StudyDescription'] ?? 'Sin descripción'),
-                'study_number'         => $accession !== '' ? $accession : ($dicomStudyId !== '' ? $dicomStudyId : '-'),
-                'series_count'         => is_array($raw['Series'] ?? null) ? count($raw['Series']) : 0,
-                'report_status'        => $reportStatus,
-                'has_published_report' => $hasPublishedReport,
-                'can_view_report'      => $canViewReport,
-                'report'               => $canViewReport ? [
-                    'status'           => $reportStatus,
-                    'clinical_history' => (string) ($report['clinical_history'] ?? ''),
-                    'findings'         => (string) ($report['findings'] ?? ''),
-                    'impression'       => (string) ($report['impression'] ?? ''),
-                    'reported_at'      => (string) ($report['reported_at'] ?? ($report['updated_at'] ?? '')),
-                ] : null,
+                'uid'             => $uid,
+                'orthanc_id'      => (string) ($merged['ID'] ?? ''),
+                'study_date'      => (string) ($merged['MainDicomTags']['StudyDate'] ?? ''),
+                'modality'        => extract_study_modality($merged),
+                'description'     => (string) ($merged['MainDicomTags']['StudyDescription'] ?? 'Sin descripción'),
+                'study_number'    => $accession !== '' ? $accession : ($dicomStudyId !== '' ? $dicomStudyId : '-'),
+                'series_count'    => is_array($raw['Series'] ?? null) ? count($raw['Series']) : 0,
+                'report_status'   => $reportStatus,
+                'can_view_report' => $canViewReport,
             ];
         }
 

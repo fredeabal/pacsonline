@@ -1463,7 +1463,7 @@ class StudyController extends BaseController
         }
 
         $modalityId = \App\Models\MedicalCenterModel::orthancModalityId($center);
-        $putRes     = $orthanc->putModality($modalityId, [
+        $putRes     = $orthanc->ensureModality($modalityId, [
             'AET'  => (string) $center['ae_title'],
             'Host' => (string) $center['dicom_host'],
             'Port' => (int) $center['dicom_port'],

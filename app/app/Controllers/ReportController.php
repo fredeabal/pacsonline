@@ -30,15 +30,25 @@ class ReportController extends BaseController
             return redirect()->to('/')->with('error', 'Sin permiso para acceder a informes.');
         }
 
-        $orthanc        = new OrthancClient();
-        $reportModel    = model(MedicalReportModel::class);
-        $studyModel     = model(StudyModel::class);
-        $attModel       = model(StudyAttachmentModel::class);
-        $filter         = (string) ($this->request->getGet('status') ?? 'all');
-        $scope          = (string) ($this->request->getGet('scope') ?? 'all');
+        $orthanc     = new OrthancClient();
+        $reportModel = model(MedicalReportModel::class);
+        $studyModel  = model(StudyModel::class);
+        $attModel    = model(StudyAttachmentModel::class);
+
+        $filter = (string) ($this->request->getGet('status') ?? 'all');
+        if (! in_array($filter, ['all', 'pending', 'in_review', 'reported'], true)) {
+            $filter = 'all';
+        }
+        $scope = (string) ($this->request->getGet('scope') ?? 'all');
+        if (! in_array($scope, ['all', 'mine'], true)) {
+            $scope = 'all';
+        }
         $modalityFilter = strtoupper(trim((string) ($this->request->getGet('modality') ?? 'ALL')));
-        $search         = trim((string) ($this->request->getGet('q') ?? ''));
-        $dateFilter     = resolve_date_filter(
+        if ($modalityFilter === '') {
+            $modalityFilter = 'ALL';
+        }
+        $search     = trim((string) ($this->request->getGet('q') ?? ''));
+        $dateFilter = resolve_date_filter(
             $this->request->getGet('date_preset'),
             $this->request->getGet('date_from'),
             $this->request->getGet('date_to')
@@ -50,148 +60,50 @@ class ReportController extends BaseController
         $perPage        = 25;
         $offset         = ($page - 1) * $perPage;
         $userId         = (int) auth()->id();
-
-        $attachmentCounts = [];
-        foreach ($attModel->select('study_instance_uid, COUNT(*) as total')->groupBy('study_instance_uid')->findAll() as $attRow) {
-            $attachmentCounts[(string) $attRow['study_instance_uid']] = (int) $attRow['total'];
-        }
-
+        $isSupervisor   = auth()->user()?->can('users.manage') ?? false;
         $scopedCenterId = user_center_id();
-        $query          = [];
-        if ($search !== '') {
-            $tagKey         = preg_match('/\d/', $search) === 1 ? 'PatientID' : 'PatientName';
-            $query[$tagKey] = '*' . $search . '*';
-        }
-        if ($modalityFilter !== 'ALL') {
-            $query['ModalitiesInStudy'] = $modalityFilter;
-        }
-        $dateRange = build_dicom_date_range($dateFrom, $dateTo);
-        if ($dateRange !== null) {
-            $query['StudyDate'] = $dateRange;
-        }
 
-        if ($filter === 'in_review') {
-            $isSupervisor = auth()->user()?->can('users.manage') ?? false;
-            $draftRows    = $reportModel
-                ->whereIn('status', ['in_review', 'draft'])
-                ->orderBy('updated_at', 'DESC')
-                ->orderBy('id', 'DESC')
-                ->findAll();
-
-            $draftReportsByUid = [];
-            $draftUids         = [];
-            foreach ($draftRows as $r) {
-                $dUid = trim((string) ($r['study_instance_uid'] ?? ''));
-                if ($dUid === '' || isset($draftReportsByUid[$dUid])) {
-                    continue;
-                }
-                $draftReportsByUid[$dUid] = $r;
-                $draftUids[]              = $dUid;
-            }
-
-            $draftRecords = $draftUids !== [] ? $studyModel->mapByStudyUids($draftUids) : [];
-            $filteredUids = [];
-            foreach ($draftUids as $dUid) {
-                $rec = $draftRecords[$dUid] ?? null;
-                $rep = $draftReportsByUid[$dUid] ?? null;
-                if (! $isSupervisor) {
-                    $isOwnDraft = (int) ($rep['doctor_user_id'] ?? 0) === $userId
-                        || (int) ($rep['created_by_user_id'] ?? 0) === $userId
-                        || (int) ($rep['updated_by_user_id'] ?? 0) === $userId;
-                    $isAssignedToMe = (int) ($rec['assigned_doctor_id'] ?? 0) === $userId;
-                    if (! $isOwnDraft && ! $isAssignedToMe) {
-                        continue;
-                    }
-                }
-                if ($scopedCenterId !== null && (int) ($rec['center_id'] ?? 0) !== $scopedCenterId) {
-                    continue;
-                }
-                if ($dateFrom !== '' && ! empty($rec['study_date']) && (string) $rec['study_date'] < str_replace('-', '', $dateFrom)) {
-                    continue;
-                }
-                if ($dateTo !== '' && ! empty($rec['study_date']) && (string) $rec['study_date'] > str_replace('-', '', $dateTo)) {
-                    continue;
-                }
-                if ($search !== '' && $rec !== null) {
-                    $haystack = mb_strtolower(
-                        ((string) ($rec['patient_name'] ?? '')) . ' '
-                        . ((string) ($rec['study_description'] ?? '')) . ' '
-                        . $dUid
-                    );
-                    if (! str_contains($haystack, mb_strtolower($search))) {
-                        continue;
-                    }
-                }
-                $filteredUids[] = $dUid;
-            }
-
-            $totalCount = count($filteredUids);
-            $pageUids   = array_slice($filteredUids, $offset, $perPage + 1);
-            $hasNext    = count($pageUids) > $perPage;
-            if ($hasNext) {
-                $pageUids = array_slice($pageUids, 0, $perPage);
-            }
-
-            $studies = [];
-            foreach ($pageUids as $dUid) {
-                $rec   = $draftRecords[$dUid] ?? null;
-                $oid   = trim((string) ($rec['orthanc_id'] ?? ''));
-                $found = $oid !== '' ? $orthanc->getStudy($oid) : null;
-                if ($found === null) {
-                    $found = $orthanc->findStudyByUid($dUid);
-                }
-                if ($found !== null) {
-                    $studies[] = $found;
-                }
-            }
-        } elseif ($scopedCenterId !== null) {
-            $applyCenterFilters = static function (StudyModel $model) use ($scopedCenterId, $dateFrom, $dateTo, $search): StudyModel {
-                $model->where('center_id', $scopedCenterId);
-                if ($dateFrom !== '') {
-                    $model->where('study_date >=', str_replace('-', '', $dateFrom));
-                }
-                if ($dateTo !== '') {
-                    $model->where('study_date <=', str_replace('-', '', $dateTo));
-                }
-                if ($search !== '') {
-                    $model->groupStart()
-                        ->like('patient_name', $search, 'both', null, true)
-                        ->orLike('study_description', $search, 'both', null, true)
-                        ->orLike('study_instance_uid', $search, 'both', null, true)
-                        ->groupEnd();
-                }
-
-                return $model;
-            };
-
-            $centerRows = $applyCenterFilters(model(StudyModel::class))
-                ->orderBy('study_date', 'DESC')
-                ->orderBy('id', 'DESC')
-                ->findAll($perPage + 1, $offset);
-            $hasNext = count($centerRows) > $perPage;
-            if ($hasNext) {
-                $centerRows = array_slice($centerRows, 0, $perPage);
-            }
-            $studies = [];
-            foreach ($centerRows as $row) {
-                $oid   = trim((string) ($row['orthanc_id'] ?? ''));
-                $found = $oid !== '' ? $orthanc->getStudy($oid) : null;
-                if ($found === null) {
-                    $found = $orthanc->findStudyByUid((string) ($row['study_instance_uid'] ?? ''));
-                }
-                if ($found === null) {
-                    continue;
-                }
-                $studies[] = $found;
-            }
-            $totalCount = ($scope === 'all' && $filter === 'all' && $modalityFilter === 'ALL')
-                ? (int) $applyCenterFilters(model(StudyModel::class))->countAllResults()
-                : null;
+        if (in_array($filter, ['in_review', 'reported'], true)) {
+            [$studies, $hasNext, $totalCount] = $this->paginateWorklistFromReports(
+                $orthanc,
+                $filter,
+                $scope,
+                $modalityFilter,
+                $search,
+                $dateFrom,
+                $dateTo,
+                $userId,
+                $isSupervisor,
+                $scopedCenterId,
+                $perPage,
+                $offset
+            );
+        } elseif ($scopedCenterId !== null || $scope === 'mine') {
+            [$studies, $hasNext, $totalCount] = $this->paginateWorklistFromStudies(
+                $orthanc,
+                $filter,
+                $scope,
+                $modalityFilter,
+                $search,
+                $dateFrom,
+                $dateTo,
+                $userId,
+                $scopedCenterId,
+                $perPage,
+                $offset
+            );
         } else {
-            $fetched    = $orthanc->findStudiesPage($offset, $perPage + 1, $query);
-            $hasNext    = count($fetched) > $perPage;
-            $studies    = $hasNext ? array_slice($fetched, 0, $perPage) : $fetched;
-            $totalCount = ($query === [] && $scope === 'all' && $filter === 'all') ? $orthanc->countStudies() : null;
+            [$studies, $hasNext, $totalCount] = $this->paginateWorklistFromOrthanc(
+                $orthanc,
+                $reportModel,
+                $filter,
+                $modalityFilter,
+                $search,
+                $dateFrom,
+                $dateTo,
+                $perPage,
+                $offset
+            );
         }
 
         $uids = [];
@@ -202,9 +114,10 @@ class ReportController extends BaseController
             }
         }
 
-        $recordsByUid = $studyModel->mapByStudyUids($uids);
-        $studies      = $studyModel->resolveAndPersistModalities($orthanc, $studies, $recordsByUid);
-        $reportsByUid = $reportModel->mapByStudyUids($uids);
+        $recordsByUid     = $studyModel->mapByStudyUids($uids);
+        $studies          = $studyModel->resolveAndPersistModalities($orthanc, $studies, $recordsByUid);
+        $reportsByUid     = $reportModel->mapByStudyUids($uids);
+        $attachmentCounts = $attModel->countByStudyUids($uids);
 
         $availableModalities = ['MR' => true, 'CT' => true, 'CR' => true, 'DX' => true, 'US' => true, 'SC' => true];
         $rows                = [];
@@ -279,6 +192,267 @@ class ReportController extends BaseController
             'dateFrom'            => $dateFrom,
             'dateTo'              => $dateTo,
         ]);
+    }
+
+    /**
+     * Pagina en SQL los estados con registro obligatorio en `medical_reports` (`in_review`, `reported`)
+     * haciendo JOIN con `studies` y consultando Orthanc en paralelo solo para la página actual.
+     *
+     * @return array{0: list<array<string, mixed>>, 1: bool, 2: int}
+     */
+    private function paginateWorklistFromReports(
+        OrthancClient $orthanc,
+        string $filter,
+        string $scope,
+        string $modalityFilter,
+        string $search,
+        string $dateFrom,
+        string $dateTo,
+        int $userId,
+        bool $isSupervisor,
+        ?int $scopedCenterId,
+        int $perPage,
+        int $offset
+    ): array {
+        $db         = \Config\Database::connect();
+        $buildQuery = static function () use ($db, $filter, $scope, $modalityFilter, $search, $dateFrom, $dateTo, $userId, $isSupervisor, $scopedCenterId) {
+            $builder = $db->table('medical_reports mr')
+                ->join('studies s', 's.study_instance_uid = mr.study_instance_uid', 'left');
+
+            if ($filter === 'in_review') {
+                $builder->whereIn('mr.status', ['in_review', 'draft']);
+                if (! $isSupervisor) {
+                    $builder->groupStart()
+                        ->where('mr.doctor_user_id', $userId)
+                        ->orWhere('mr.created_by_user_id', $userId)
+                        ->orWhere('mr.updated_by_user_id', $userId)
+                        ->orWhere('s.assigned_doctor_id', $userId)
+                        ->groupEnd();
+                }
+            } else {
+                $builder->where('mr.status', 'reported');
+            }
+
+            if ($scope === 'mine') {
+                $builder->where('s.assigned_doctor_id', $userId);
+            }
+            if ($scopedCenterId !== null) {
+                $builder->where('s.center_id', $scopedCenterId);
+            }
+            if ($modalityFilter !== 'ALL') {
+                $builder->where('s.modality', $modalityFilter);
+            }
+            if ($dateFrom !== '') {
+                $dateFromDicom = str_replace('-', '', $dateFrom);
+                $builder->groupStart()
+                    ->where('s.study_date >=', $dateFromDicom)
+                    ->orWhere('s.study_date', null)
+                    ->orWhere('s.study_date', '')
+                    ->groupEnd();
+            }
+            if ($dateTo !== '') {
+                $dateToDicom = str_replace('-', '', $dateTo);
+                $builder->groupStart()
+                    ->where('s.study_date <=', $dateToDicom)
+                    ->orWhere('s.study_date', null)
+                    ->orWhere('s.study_date', '')
+                    ->groupEnd();
+            }
+            if ($search !== '') {
+                $builder->groupStart()
+                    ->like('s.patient_name', $search, 'both', null, true)
+                    ->orLike('s.study_description', $search, 'both', null, true)
+                    ->orLike('mr.study_instance_uid', $search, 'both', null, true)
+                    ->groupEnd();
+            }
+
+            return $builder;
+        };
+
+        $totalCount = (int) $buildQuery()->countAllResults();
+        $pageRows   = $buildQuery()
+            ->select('mr.study_instance_uid, s.orthanc_id')
+            ->orderBy("CASE WHEN s.priority = 'urgent' THEN 0 ELSE 1 END", 'ASC', false)
+            ->orderBy('mr.updated_at', 'DESC')
+            ->orderBy('mr.id', 'DESC')
+            ->limit($perPage + 1, $offset)
+            ->get()
+            ->getResultArray();
+
+        $hasNext = count($pageRows) > $perPage;
+        if ($hasNext) {
+            $pageRows = array_slice($pageRows, 0, $perPage);
+        }
+
+        $items = array_map(static fn (array $r): array => [
+            'uid'        => trim((string) ($r['study_instance_uid'] ?? '')),
+            'orthanc_id' => trim((string) ($r['orthanc_id'] ?? '')),
+        ], $pageRows);
+
+        return [$orthanc->getStudiesBatch($items), $hasNext, $totalCount];
+    }
+
+    /**
+     * Pagina en SQL el worklist cuando existe alcance local garantizado en `studies`
+     * (centro asignado o `scope=mine`), filtrando también `pending` y `modality` en SQL.
+     *
+     * @return array{0: list<array<string, mixed>>, 1: bool, 2: int}
+     */
+    private function paginateWorklistFromStudies(
+        OrthancClient $orthanc,
+        string $filter,
+        string $scope,
+        string $modalityFilter,
+        string $search,
+        string $dateFrom,
+        string $dateTo,
+        int $userId,
+        ?int $scopedCenterId,
+        int $perPage,
+        int $offset
+    ): array {
+        $db         = \Config\Database::connect();
+        $buildQuery = static function () use ($db, $filter, $scope, $modalityFilter, $search, $dateFrom, $dateTo, $userId, $scopedCenterId) {
+            $builder = $db->table('studies s');
+
+            if ($scopedCenterId !== null) {
+                $builder->where('s.center_id', $scopedCenterId);
+            }
+            if ($scope === 'mine') {
+                $builder->where('s.assigned_doctor_id', $userId);
+            }
+            if ($filter === 'pending') {
+                $builder->join('medical_reports mr', 'mr.study_instance_uid = s.study_instance_uid', 'left')
+                    ->groupStart()
+                    ->where('mr.id', null)
+                    ->orWhere('mr.status', 'pending')
+                    ->groupEnd();
+            }
+            if ($modalityFilter !== 'ALL') {
+                $builder->where('s.modality', $modalityFilter);
+            }
+            if ($dateFrom !== '') {
+                $builder->where('s.study_date >=', str_replace('-', '', $dateFrom));
+            }
+            if ($dateTo !== '') {
+                $builder->where('s.study_date <=', str_replace('-', '', $dateTo));
+            }
+            if ($search !== '') {
+                $builder->groupStart()
+                    ->like('s.patient_name', $search, 'both', null, true)
+                    ->orLike('s.study_description', $search, 'both', null, true)
+                    ->orLike('s.study_instance_uid', $search, 'both', null, true)
+                    ->groupEnd();
+            }
+
+            return $builder;
+        };
+
+        $totalCount = (int) $buildQuery()->countAllResults();
+        $pageRows   = $buildQuery()
+            ->select('s.study_instance_uid, s.orthanc_id')
+            ->orderBy("CASE WHEN s.priority = 'urgent' THEN 0 ELSE 1 END", 'ASC', false)
+            ->orderBy('s.study_date', 'DESC')
+            ->orderBy('s.id', 'DESC')
+            ->limit($perPage + 1, $offset)
+            ->get()
+            ->getResultArray();
+
+        $hasNext = count($pageRows) > $perPage;
+        if ($hasNext) {
+            $pageRows = array_slice($pageRows, 0, $perPage);
+        }
+
+        $items = array_map(static fn (array $r): array => [
+            'uid'        => trim((string) ($r['study_instance_uid'] ?? '')),
+            'orthanc_id' => trim((string) ($r['orthanc_id'] ?? '')),
+        ], $pageRows);
+
+        return [$orthanc->getStudiesBatch($items), $hasNext, $totalCount];
+    }
+
+    /**
+     * Pagina el worklist global desde Orthanc (`all` o `pending`).
+     * Para `pending`, escanea por lotes y descarta los estudios ya en borrador o informados
+     * hasta completar la página solicitada, evitando páginas parcialmente vacías.
+     *
+     * @return array{0: list<array<string, mixed>>, 1: bool, 2: ?int}
+     */
+    private function paginateWorklistFromOrthanc(
+        OrthancClient $orthanc,
+        MedicalReportModel $reportModel,
+        string $filter,
+        string $modalityFilter,
+        string $search,
+        string $dateFrom,
+        string $dateTo,
+        int $perPage,
+        int $offset
+    ): array {
+        $baseQuery = [];
+        if ($modalityFilter !== 'ALL') {
+            $baseQuery['ModalitiesInStudy'] = $modalityFilter;
+        }
+        $dateRange = build_dicom_date_range($dateFrom, $dateTo);
+        if ($dateRange !== null) {
+            $baseQuery['StudyDate'] = $dateRange;
+        }
+
+        if ($filter !== 'pending') {
+            $fetched    = $orthanc->searchStudiesPage($offset, $perPage + 1, $search, $baseQuery);
+            $hasNext    = count($fetched) > $perPage;
+            $studies    = $hasNext ? array_slice($fetched, 0, $perPage) : $fetched;
+            $totalCount = ($search === '' && $baseQuery === []) ? $orthanc->countStudies() : null;
+
+            return [$studies, $hasNext, $totalCount];
+        }
+
+        $needed     = $offset + $perPage + 1;
+        $batchSize  = max(50, $perPage * 2);
+        $maxBatches = 10;
+        $cursor     = 0;
+        $collected  = [];
+
+        for ($batchNum = 0; $batchNum < $maxBatches && count($collected) < $needed; $batchNum++) {
+            $batch = $orthanc->searchStudiesPage($cursor, $batchSize, $search, $baseQuery);
+            if ($batch === []) {
+                break;
+            }
+
+            $batchUids = [];
+            foreach ($batch as $study) {
+                $uid = trim((string) ($study['MainDicomTags']['StudyInstanceUID'] ?? ''));
+                if ($uid !== '') {
+                    $batchUids[] = $uid;
+                }
+            }
+
+            $batchReports = $reportModel->mapByStudyUids($batchUids);
+            foreach ($batch as $study) {
+                $uid = trim((string) ($study['MainDicomTags']['StudyInstanceUID'] ?? ''));
+                if ($uid === '') {
+                    continue;
+                }
+                $status = (string) ($batchReports[$uid]['status'] ?? 'pending');
+                if ($status === 'pending') {
+                    $collected[] = $study;
+                    if (count($collected) >= $needed) {
+                        break;
+                    }
+                }
+            }
+
+            if (count($batch) < $batchSize) {
+                break;
+            }
+            $cursor += count($batch);
+        }
+
+        $slice   = array_slice($collected, $offset, $perPage + 1);
+        $hasNext = count($slice) > $perPage;
+        $studies = $hasNext ? array_slice($slice, 0, $perPage) : $slice;
+
+        return [$studies, $hasNext, null];
     }
 
     /////////////////////////////////////////////////////////////////////////////
@@ -479,6 +653,35 @@ class ReportController extends BaseController
         if ($isPublish) {
             $study = model(StudyModel::class)->findByStudyUid($studyUid);
             (new NotificationService())->sendReportPublishedEmail($studyUid, $study, $payload);
+
+            if ((bool) service('settings')->get('Pacs.attachReportPdf')) {
+                try {
+                    $orthanc        = new OrthancClient();
+                    $orthancStudyId = trim((string) ($study['orthanc_id'] ?? ''));
+                    if ($orthancStudyId === '') {
+                        $found          = $orthanc->findStudyByUid($studyUid);
+                        $orthancStudyId = trim((string) ($found['ID'] ?? ''));
+                    }
+
+                    if ($orthancStudyId !== '') {
+                        $pdfBytes = (new ReportPdfService())->renderBytes($studyUid, $study, $payload);
+                        $attach   = $orthanc->attachEncapsulatedPdf($orthancStudyId, $pdfBytes, 'Informe_Medico_DICOM');
+                        if ($attach['ok']) {
+                            AuditLogModel::record(
+                                'report.dicom_pdf_attached',
+                                $studyUid,
+                                null,
+                                'Informe PDF encapsulado en DICOM adjuntado al estudio',
+                                $this->request
+                            );
+                        } else {
+                            log_message('error', 'No se pudo encapsular el informe PDF en DICOM para ' . $studyUid . ': ' . ($attach['error'] ?? 'error desconocido'));
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    log_message('error', 'Excepción al encapsular el informe PDF en DICOM para ' . $studyUid . ': ' . $e->getMessage());
+                }
+            }
         }
 
         $msg    = $isPublish ? 'Informe publicado.' : 'Borrador guardado.';
@@ -543,11 +746,12 @@ class ReportController extends BaseController
                 ->setJSON(['error' => 'Sin permiso para previsualizar informes de otro centro.', 'csrf_hash' => csrf_hash()]);
         }
 
-        $clinicalHistory = trim((string) ($this->request->getPost('clinical_history') ?? ''));
+        $clinicalHistory = sanitize_report_html((string) ($this->request->getPost('clinical_history') ?? ''));
         $findings        = sanitize_report_html((string) ($this->request->getPost('findings') ?? ''));
         $impression      = sanitize_report_html((string) ($this->request->getPost('impression') ?? ''));
+        $clinicalPlain   = report_plain_text($clinicalHistory);
 
-        if (mb_strlen(report_plain_text($findings)) < 5 && mb_strlen(report_plain_text($impression)) < 3 && $clinicalHistory === '') {
+        if (mb_strlen(report_plain_text($findings)) < 5 && mb_strlen(report_plain_text($impression)) < 3 && $clinicalPlain === '') {
             return $this->response
                 ->setStatusCode(422)
                 ->setHeader('X-CSRF-Hash', csrf_hash())
@@ -560,7 +764,7 @@ class ReportController extends BaseController
             'created_by_user_id' => $report['created_by_user_id'] ?? (int) $user->id,
             'updated_by_user_id' => (int) $user->id,
             'status'             => ($report['status'] ?? '') === 'reported' ? 'reported' : 'in_review',
-            'clinical_history'   => $clinicalHistory,
+            'clinical_history'   => $clinicalPlain !== '' ? $clinicalHistory : '',
             'findings'           => $findings,
             'impression'         => $impression,
             'reported_at'        => $report['reported_at'] ?? null,
@@ -577,7 +781,7 @@ class ReportController extends BaseController
     }
 
     /////////////////////////////////////////////////////////////////////////////
-    // Elimina un informe médico (solo administradores).                       //
+    // Elimina un informe médico (administrador o autor/médico autorizado).    //
     /////////////////////////////////////////////////////////////////////////////
     public function delete(string $studyUid): RedirectResponse
     {
@@ -592,10 +796,8 @@ class ReportController extends BaseController
             return redirect()->to('/reports')->with('error', 'Informe no encontrado.');
         }
 
-        $isAdmin  = $user->can('users.manage');
-        $isAuthor = $user->can('reports.review') && (int) ($report['doctor_user_id'] ?? 0) === (int) $user->id;
-        $study    = model(StudyModel::class)->findByStudyUid($studyUid);
-        if ((! $isAdmin && ! $isAuthor) || ! user_can_access_study($user, $study)) {
+        $study = model(StudyModel::class)->findByStudyUid($studyUid);
+        if (! user_can_delete_report($user, $report, $study)) {
             return redirect()->to('/reports')->with('error', 'Sin permiso para eliminar este informe.');
         }
 
@@ -826,11 +1028,13 @@ class ReportController extends BaseController
                 ->with('error', 'El PDF no contiene texto seleccionable (puede ser un documento escaneado como imagen).');
         }
 
-        $htmlBlocks = array_map(
-            static fn (string $line): string => '<p>' . esc($line) . '</p>',
-            $lines
-        );
-        $findingsHtml = implode('', $htmlBlocks);
+        $parsed           = $this->parseImportedPdfSections($lines);
+        $clinicalFallback = $existing['clinical_history'] ?? ($study['clinical_notes'] ?? '');
+        $clinicalHtml     = $parsed['clinical_history'] !== ''
+            ? sanitize_report_html($parsed['clinical_history'])
+            : (string) $clinicalFallback;
+        $findingsHtml     = sanitize_report_html($parsed['findings']);
+        $impressionHtml   = sanitize_report_html($parsed['impression']);
 
         $payload = [
             'study_instance_uid' => $studyUid,
@@ -838,9 +1042,9 @@ class ReportController extends BaseController
             'created_by_user_id' => $existing['created_by_user_id'] ?? (int) auth()->id(),
             'updated_by_user_id' => (int) auth()->id(),
             'status'             => ($existing !== null && ($existing['status'] ?? '') === 'reported') ? 'reported' : 'in_review',
-            'clinical_history'   => $existing['clinical_history'] ?? ($study['clinical_notes'] ?? ''),
+            'clinical_history'   => $clinicalHtml,
             'findings'           => $findingsHtml,
-            'impression'         => '',
+            'impression'         => $impressionHtml,
             'reported_at'        => $existing['reported_at'] ?? null,
         ];
 
@@ -860,5 +1064,89 @@ class ReportController extends BaseController
 
         return redirect()->to('/reports/edit/' . urlencode($studyUid))
             ->with('message', 'Texto importado desde "' . $docLabel . '". Revísalo antes de guardar o publicar.');
+    }
+
+    /**
+     * Detecta encabezados clínicos habituales en texto extraído de un PDF
+     * (Antecedentes/Motivo, Hallazgos/Descripción, Conclusión/Impresión) y lo reparte en secciones HTML.
+     *
+     * @param list<string> $lines
+     * @return array{clinical_history: string, findings: string, impression: string}
+     */
+    private function parseImportedPdfSections(array $lines): array
+    {
+        $sections = [
+            'clinical_history' => [],
+            'findings'         => [],
+            'impression'       => [],
+        ];
+        $patterns = [
+            'clinical_history' => '/^(antecedentes(\s+cl[ií]nicos)?|motivo(\s+de\s+consulta|\s+cl[ií]nico)?|historia\s+cl[ií]nica|indicaci[oó]n(\s+cl[ií]nica)?|datos\s+cl[ií]nicos)\s*[:\-]?\s*(.*)$/iu',
+            'findings'         => '/^(hallazgos(\s+radiol[oó]gicos)?|descripci[oó]n(\s+del\s+estudio)?|t[eé]cnica\s+y\s+hallazgos|resultado(s)?)\s*[:\-]?\s*(.*)$/iu',
+            'impression'       => '/^(conclusi[oó]n(es)?|impresi[oó]n(\s+diagn[oó]stica)?|juicio\s+(cl[ií]nico|diagn[oó]stico)|diagn[oó]stico(\s+final)?|opini[oó]n|resumen\s+diagn[oó]stico)\s*[:\-]?\s*(.*)$/iu',
+        ];
+
+        $current        = 'findings';
+        $detectedHeader = false;
+
+        foreach ($lines as $line) {
+            $matchedSection = null;
+            $remainder      = '';
+
+            foreach ($patterns as $key => $regex) {
+                if (preg_match($regex, $line, $m) === 1) {
+                    // Evitar falsos positivos en frases largas que solo empiezan por la palabra sin ":"
+                    $hasColon  = str_contains($line, ':') || str_contains($line, '-');
+                    $restText  = trim((string) end($m));
+                    if ($restText === '' || $hasColon) {
+                        $matchedSection = $key;
+                        $remainder      = $restText;
+                        break;
+                    }
+                }
+            }
+
+            if ($matchedSection !== null) {
+                $current        = $matchedSection;
+                $detectedHeader = true;
+                if ($remainder !== '') {
+                    $sections[$current][] = $remainder;
+                }
+                continue;
+            }
+
+            $sections[$current][] = $line;
+        }
+
+        $toParagraphs = static fn (array $items): string => implode('', array_map(
+            static fn (string $l): string => '<p>' . esc($l) . '</p>',
+            $items
+        ));
+
+        $clinicalHtml   = $toParagraphs($sections['clinical_history']);
+        $findingsBody   = $toParagraphs($sections['findings']);
+        $impressionBody = $toParagraphs($sections['impression']);
+
+        // Si no hubo texto en Hallazgos (p. ej. PDF solo con Conclusión), volcar todo en Hallazgos para no bloquear el guardado
+        if ($findingsBody === '') {
+            return [
+                'clinical_history' => '',
+                'findings'         => $toParagraphs($lines),
+                'impression'       => '',
+            ];
+        }
+
+        $findingsHtml = ($detectedHeader && $impressionBody !== '')
+            ? '<h3>Hallazgos</h3>' . $findingsBody
+            : $findingsBody;
+        $impressionHtml = $impressionBody !== ''
+            ? '<h3>Conclusión / Impresión Diagnóstica</h3>' . $impressionBody
+            : '';
+
+        return [
+            'clinical_history' => $clinicalHtml,
+            'findings'         => $findingsHtml,
+            'impression'       => $impressionHtml,
+        ];
     }
 }

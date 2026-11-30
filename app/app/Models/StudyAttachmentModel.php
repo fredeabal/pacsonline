@@ -34,4 +34,33 @@ class StudyAttachmentModel extends Model
             ->orderBy('created_at', 'DESC')
             ->findAll();
     }
+
+    /**
+     * Cuenta adjuntos agrupados por StudyInstanceUID únicamente para los UIDs indicados.
+     *
+     * @param list<string> $studyUids
+     * @return array<string, int>
+     */
+    public function countByStudyUids(array $studyUids): array
+    {
+        $uniqueUids = array_values(array_unique(array_filter(
+            $studyUids,
+            static fn (string $u): bool => $u !== ''
+        )));
+        if ($uniqueUids === []) {
+            return [];
+        }
+
+        $rows = $this->select('study_instance_uid, COUNT(*) as total')
+            ->whereIn('study_instance_uid', $uniqueUids)
+            ->groupBy('study_instance_uid')
+            ->findAll();
+
+        $counts = [];
+        foreach ($rows as $row) {
+            $counts[(string) $row['study_instance_uid']] = (int) $row['total'];
+        }
+
+        return $counts;
+    }
 }

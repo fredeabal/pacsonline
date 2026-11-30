@@ -10,11 +10,6 @@
     <form action="<?= base_url('settings/smtp') ?>" method="post">
       <?= csrf_field() ?>
 
-      <div class="form-check form-switch mb-4">
-        <input class="form-check-input" type="checkbox" id="enabled" name="enabled" value="1" <?= $smtp['enabled'] ? 'checked' : '' ?>>
-        <label class="form-check-label fw-semibold" for="enabled">Enviar notificación automática al paciente cuando se publique un informe</label>
-      </div>
-
       <div class="row g-3">
         <div class="col-md-6">
           <label for="host" class="form-label fw-semibold">Servidor SMTP (Host)</label>
@@ -62,23 +57,44 @@
         </button>
       </div>
     </form>
+
+    <hr class="my-4">
+
+    <form action="<?= base_url('settings/test-email') ?>" method="post">
+      <?= csrf_field() ?>
+      <label for="test_email" class="form-label fw-semibold">Probar envío de correo</label>
+      <div class="input-group">
+        <input type="email" class="form-control" id="test_email" name="test_email" placeholder="tu@correo.com" required>
+        <button type="submit" class="btn btn-outline-primary text-nowrap">
+          <i class="ti ti-send me-1"></i> Enviar Prueba
+        </button>
+      </div>
+    </form>
   </div>
 </div>
 
 <div class="card">
   <div class="card-header bg-primary-subtle">
-    <h5 class="mb-0 text-primary fw-semibold">Probar envío de correo</h5>
+    <h5 class="mb-0 text-primary fw-semibold">Opciones de correo</h5>
   </div>
   <div class="card-body">
-    <form action="<?= base_url('settings/test-email') ?>" method="post">
+    <form action="<?= base_url('settings/smtp-options') ?>" method="post">
       <?= csrf_field() ?>
-      <div class="mb-3">
-        <label for="test_email" class="form-label fw-semibold">Correo destinatario de prueba</label>
-        <input type="email" class="form-control" id="test_email" name="test_email" placeholder="tu@correo.com" required>
+
+      <div class="list-group list-group-flush mb-4">
+        <div class="list-group-item px-0 py-3">
+          <div class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" role="switch" id="enabled" name="enabled" value="1" <?= $smtp['enabled'] ? 'checked' : '' ?>>
+            <label class="form-check-label fw-semibold" for="enabled">
+              Enviar notificación automática al paciente cuando se publique un informe
+            </label>
+          </div>
+        </div>
       </div>
+
       <div class="d-flex justify-content-center">
-        <button type="submit" class="btn btn-sm btn-outline-primary">
-          <i class="ti ti-send me-1"></i> Enviar Prueba
+        <button type="submit" class="btn btn-sm btn-primary">
+          <i class="ti ti-device-floppy me-1"></i> Guardar Opciones
         </button>
       </div>
     </form>

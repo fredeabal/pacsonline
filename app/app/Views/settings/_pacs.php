@@ -60,7 +60,7 @@
   </div>
 </div>
 
-<div class="card">
+<div class="card mb-4">
   <div class="card-header bg-primary-subtle">
     <h5 class="mb-0 text-primary fw-semibold">Parámetros de conexión DICOM</h5>
   </div>
@@ -69,14 +69,43 @@
       <div class="col-md-6">
         <label for="aet" class="form-label fw-semibold">AE Title del PACS</label>
         <input type="text" class="form-control text-uppercase bg-light" id="aet" value="<?= esc($pacsAet) ?>" readonly>
-        <div class="form-text">Definido por <code>ORTHANC_AET</code> en la configuración del servidor.</div>
+        <div class="form-text">Identificador DICOM configurado en el servidor.</div>
       </div>
 
       <div class="col-md-6">
         <label for="dicom_port" class="form-label fw-semibold">Puerto DICOM</label>
         <input type="number" class="form-control bg-light" id="dicom_port" value="<?= (int) $pacsPort ?>" readonly>
-        <div class="form-text">Definido por <code>ORTHANC_DICOM_PORT</code> en la configuración del servidor.</div>
+        <div class="form-text">Puerto de recepción DICOM configurado en el servidor.</div>
       </div>
     </div>
+  </div>
+</div>
+
+<?php $attachReportPdf = ! empty($pacs['attachReportPdf']); ?>
+<div class="card">
+  <div class="card-header bg-primary-subtle d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <h5 class="mb-0 text-primary fw-semibold">Opciones y automatizaciones PACS</h5>
+  </div>
+  <div class="card-body">
+    <form action="<?= base_url('settings/pacs') ?>" method="post">
+      <?= csrf_field() ?>
+
+      <div class="list-group list-group-flush mb-4">
+        <div class="list-group-item px-0 py-3">
+          <div class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" role="switch" id="attach_report_pdf" name="attach_report_pdf" value="1" <?= $attachReportPdf ? 'checked' : '' ?>>
+            <label class="form-check-label fw-semibold" for="attach_report_pdf">
+              Adjuntar informe en PDF (DICOM)
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="d-flex justify-content-center">
+        <button type="submit" class="btn btn-sm btn-primary">
+          <i class="ti ti-device-floppy me-1"></i> Guardar Opciones PACS
+        </button>
+      </div>
+    </form>
   </div>
 </div>

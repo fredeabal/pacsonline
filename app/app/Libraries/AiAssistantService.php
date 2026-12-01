@@ -328,7 +328,7 @@ class AiAssistantService
                 1500
             ),
             'format' => $this->chat(
-                'Eres un editor de informes médicos de radiología en español. Reorganiza y maqueta el texto proporcionado para que se vea limpio, estructurado y fácil de leer, manteniendo exactamente el mismo contenido clínico sin inventar ni omitir datos. Separa cada estructura anatómica o apartado en su propio párrafo, pon en negrita los subtítulos o apartados usando **Subtítulo:** (por ejemplo **Parénquima pulmonar:**, **Mediastino:**, **Estructuras óseas:**) y usa viñetas "- " si hay varios hallazgos enumerados. Devuelve únicamente el texto maquetado, sin comentarios adicionales.',
+                'Eres un editor de informes médicos de radiología en español. Reorganiza y maqueta el texto proporcionado para que se vea limpio, estructurado y fácil de leer, manteniendo exactamente el mismo contenido clínico sin inventar, añadir ni omitir ningún dato. Reglas estrictas: (1) Respeta siempre la modalidad y la región anatómica del estudio indicado en el contexto. (2) NUNCA inventes órganos, estructuras anatómicas ni apartados que no estén mencionados explícitamente en el texto original. (3) Crea subtítulos en negrita usando **Subtítulo:** únicamente para las estructuras o apartados realmente presentes en el texto; si el texto es breve o trata una sola estructura, maquétalo de forma limpia sin forzar subtítulos artificiales. (4) Usa viñetas "- " solo si hay varios hallazgos enumerados. Devuelve únicamente el texto maquetado, sin comentarios adicionales.',
                 $prefix . "Texto a ordenar:\n" . $findings,
                 0.1,
                 2500

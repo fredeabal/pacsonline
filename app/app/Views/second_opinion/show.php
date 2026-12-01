@@ -88,7 +88,7 @@ $summaryBox = static function (string $icon, string $label, string $value, bool 
 
     <div class="small text-muted">
       Consentimiento informado <strong><?= esc((string) ($soRequest['consent_version'] ?: 'v1.0')) ?></strong> aceptado el
-      <?= esc((string) ($soRequest['consent_accepted_at'] ?: '—')) ?> (IP: <?= esc((string) ($soRequest['consent_ip'] ?: '—')) ?>).
+      <?= ! empty($soRequest['consent_accepted_at']) ? esc(format_datetime((string) $soRequest['consent_accepted_at'])) : '—' ?> (IP: <?= esc((string) ($soRequest['consent_ip'] ?: '—')) ?>).
     </div>
   </div>
 </div>
@@ -193,6 +193,8 @@ $summaryBox = static function (string $icon, string $label, string $value, bool 
           [$payBadge, $payLabel] = match (strtolower((string) ($soRequest['stripe_payment_status'] ?? ''))) {
               'paid'                => ['bg-success-subtle text-success border border-success-subtle', 'Pagado'],
               'refunded'            => ['bg-danger-subtle text-danger border border-danger-subtle', 'Reembolsado'],
+              'partially_refunded'  => ['bg-warning-subtle text-warning border border-warning-subtle', 'Reemb. parcial'],
+              'expired'             => ['bg-dark-subtle text-dark border border-dark-subtle', 'Expirado'],
               'no_payment_required' => ['bg-info-subtle text-info border border-info-subtle', 'Sin coste'],
               default               => ['bg-secondary-subtle text-secondary border border-secondary-subtle', 'Pendiente'],
           };
@@ -201,7 +203,7 @@ $summaryBox = static function (string $icon, string $label, string $value, bool 
       </div>
       <div class="col-12 col-sm-6 col-lg-3">
         <span class="text-muted small d-block">Fecha pago</span>
-        <span><?= esc((string) ($soRequest['paid_at'] ?: '—')) ?></span>
+        <span><?= ! empty($soRequest['paid_at']) ? esc(format_datetime((string) $soRequest['paid_at'])) : '—' ?></span>
       </div>
     </div>
   </div>

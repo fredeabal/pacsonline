@@ -349,6 +349,13 @@ class SecondOpinionController extends BaseController
             return redirect()->back()->with('error', 'Esta solicitud no tiene un PaymentIntent de Stripe reembolsable.');
         }
 
+        if (
+            ($soRequest['status'] ?? '') === SecondOpinionRequestModel::STATUS_REFUNDED
+            || strtolower((string) ($soRequest['stripe_payment_status'] ?? '')) === 'refunded'
+        ) {
+            return redirect()->to('/second-opinion/' . $id)->with('error', 'Esta solicitud ya fue reembolsada en Stripe.');
+        }
+
         $res = (new StripeService())->createRefund((string) $soRequest['stripe_payment_intent_id']);
         if (! $res['ok']) {
             return redirect()->back()->with('error', 'Error en Stripe al reembolsar: ' . ($res['error'] ?? 'desconocido'));
@@ -358,6 +365,15 @@ class SecondOpinionController extends BaseController
             'status'                => SecondOpinionRequestModel::STATUS_REFUNDED,
             'stripe_payment_status' => 'refunded',
         ]);
+
+        // Si ya se había emitido un Magic Link de entrega, revocarlo al reembolsar
+        if (! empty($soRequest['patient_access_link_id'])) {
+            $linkModel = model(PatientAccessLinkModel::class);
+            $link      = $linkModel->find((int) $soRequest['patient_access_link_id']);
+            if ($link !== null && empty($link['revoked_at'])) {
+                $linkModel->update((int) $link['id'], ['revoked_at' => date('Y-m-d H:i:s')]);
+            }
+        }
 
         AuditLogModel::record(
             'second_opinion.refunded',

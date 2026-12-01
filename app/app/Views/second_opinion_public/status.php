@@ -37,6 +37,7 @@ $summaryBox = static function (string $icon, string $label, string $value, ?stri
   <link rel="alternate icon" type="image/png" href="<?= base_url('assets/images/logos/favicon.png') ?>" />
   <link rel="stylesheet" href="<?= base_url('assets/css/styles.css') ?>?v=<?= filemtime(FCPATH . 'assets/css/styles.css') ?>" />
   <link rel="stylesheet" href="<?= base_url('assets/css/custom.css') ?>?v=<?= filemtime(FCPATH . 'assets/css/custom.css') ?>" />
+  <link rel="stylesheet" href="<?= base_url('assets/libs/sweetalert2/dist/sweetalert2.min.css') ?>" />
   <style>
     .so-shell { width: 100%; max-width: 1200px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
     .so-shell .navbar { max-width: 100% !important; width: 100%; margin: 0 !important; }
@@ -119,7 +120,12 @@ $summaryBox = static function (string $icon, string $label, string $value, ?stri
               <?= $summaryBox('scan', 'Estudio contratado', $tariffLabel) ?>
             </div>
             <div class="col-12 col-md-3">
-              <?= $summaryBox('currency-euro', 'Importe abonado', $priceStr) ?>
+              <?php
+                $amountLabel = in_array($status, [SecondOpinionRequestModel::STATUS_AWAITING_PAYMENT, SecondOpinionRequestModel::STATUS_CANCELLED], true)
+                    ? 'Importe a abonar'
+                    : 'Importe abonado';
+              ?>
+              <?= $summaryBox('currency-euro', $amountLabel, $priceStr) ?>
             </div>
           </div>
           <div class="d-flex align-items-center gap-2 mt-3 text-muted small">
@@ -334,6 +340,7 @@ $summaryBox = static function (string $icon, string $label, string $value, ?stri
     </div>
   </main>
 
+<script src="<?= base_url('assets/libs/sweetalert2/dist/sweetalert2.min.js') ?>"></script>
 <script {csp-script-nonce}>
 (function() {
   // Toggle modo claro / oscuro
@@ -416,9 +423,23 @@ $summaryBox = static function (string $icon, string $label, string $value, ?stri
   var pctText = document.getElementById('uploadPctText');
   var errBox = document.getElementById('uploadErrorBox');
 
-  function showError(msg) {
-    errBox.textContent = msg;
-    errBox.classList.remove('d-none');
+  function showError(msg, opts) {
+    var options = opts || {};
+    if (typeof Swal !== 'undefined') {
+      Swal.fire({
+        icon: options.icon || 'error',
+        title: options.title || 'No se pudo completar la subida',
+        text: msg,
+        confirmButtonText: 'Entendido',
+        customClass: {
+          confirmButton: 'btn btn-primary'
+        },
+        buttonsStyling: false
+      });
+    } else {
+      errBox.textContent = msg;
+      errBox.classList.remove('d-none');
+    }
   }
   function clearError() {
     errBox.classList.add('d-none');
@@ -633,7 +654,12 @@ $summaryBox = static function (string $icon, string $label, string $value, ?stri
         }
         var resF = await fetch(finalUrl, { method: 'POST', body: fdf, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
         var jsonF = await resF.json();
-        if (!resF.ok || !jsonF.ok) throw new Error(jsonF.error || 'Error al finalizar la subida.');
+        if (jsonF.csrf_hash) csrfHash = jsonF.csrf_hash;
+        if (!resF.ok || !jsonF.ok) {
+          var errF = new Error(jsonF.error || 'Error al finalizar la subida.');
+          errF.status = resF.status;
+          throw errF;
+        }
         setProgress(100, '¡Completado! Actualizando...');
         window.location.href = jsonF.redirect_url;
       } else {
@@ -671,12 +697,21 @@ $summaryBox = static function (string $icon, string $label, string $value, ?stri
         }
         var rf = await fetch(finalUrl, { method: 'POST', body: fdFin, headers: { 'X-Requested-With': 'XMLHttpRequest' } });
         var jf = await rf.json();
-        if (!rf.ok || !jf.ok) throw new Error(jf.error || 'Error al procesar el archivo ZIP.');
+        if (jf.csrf_hash) csrfHash = jf.csrf_hash;
+        if (!rf.ok || !jf.ok) {
+          var errZ = new Error(jf.error || 'Error al procesar el archivo ZIP.');
+          errZ.status = rf.status;
+          throw errZ;
+        }
         setProgress(100, '¡Completado! Actualizando...');
         window.location.href = jf.redirect_url;
       }
     } catch (e) {
-      showError(e.message || 'Ocurrió un error durante la subida.');
+      progWrap.classList.add('d-none');
+      showError(
+        e.message || 'Ocurrió un error durante la subida.',
+        e.status === 409 ? { icon: 'warning', title: 'Estudio ya registrado' } : {}
+      );
       btnStart.disabled = false;
       btnStart.innerHTML = '<i class="ti ti-cloud-upload me-1"></i> Reintentar envío';
     }

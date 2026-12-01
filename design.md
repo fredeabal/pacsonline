@@ -71,8 +71,9 @@ Documento de referencia visual y estructural basado en la plantilla **Modernize 
    - **Visor OHIF siempre en español:** Todos los enlaces a OHIF se generan con `ohif_url($uid)` (`&lng=es`) y `localStorage.i18nextLng = 'es'`.
 6. **Subida de Archivos (`dropzone-modern-wrapper` de `deca`):**
    - Usar siempre el contenedor `dropzone-modern-wrapper p-5 rounded-3 border border-2 border-dashed border-secondary-subtle text-center bg-body-tertiary` con `<input type="file" class="visually-hidden">`, icono circular `bg-primary-subtle text-primary`, botón `btn-outline-primary` y vista previa del archivo seleccionado (soporte drag & drop).
-7. **Botones de Formularios y Selectores:**
+7. **Botones de Formularios, Acciones Rápidas y Selectores:**
    - Todos los botones de acción al pie de los formularios van siempre en tamaño pequeño (`btn-sm`) y centrados (`d-flex justify-content-center gap-2`), y cualquier botón auxiliar junto a un campo va también en `btn-sm`.
+   - **Grupos de botones en móvil (`< 576px`):** Nunca dejar varios botones en cabecera o barras de acción con `flex-wrap` sueltos generando filas desiguales o botones huérfanos. En `< 576px` aplicar cuadrícula de 2 columnas de igual ancho (`display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%`) con contenido centrado y `white-space: nowrap`; si hay un número impar de botones (1 o 3), el botón principal (`:first-child` / `:only-child`) ocupa el ancho completo (`grid-column: 1 / -1`). En `>= 576px` se mantiene la fila horizontal estándar (`d-flex flex-wrap gap-2`).
    - Todos los `<select class="form-select">` llevan **Select2** con buscador habilitado (`minimumResultsForSearch: 0`) para poder escribir y filtrar opciones al instante.
 8. **Pantallas de Acceso y Recuperación (`Auth/`):**
    - Layout dividido `min-vh-100`: columna izquierda azul (`.bg-primary-gradient` + `particles-js`) y columna derecha con el formulario centrado (`auth-max-width`).

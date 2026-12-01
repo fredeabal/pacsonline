@@ -237,6 +237,12 @@ class SecondOpinionPublicController extends BaseController
             return redirect()->to('/request-report/s/' . $token)->with('error', 'Demasiados intentos seguidos. Espera un momento.');
         }
 
+        $settings = service('settings');
+        $stripe   = new StripeService();
+        if (! (bool) $settings->get('SecondOpinion.enabled') || ! $stripe->isConfigured()) {
+            return redirect()->to('/request-report/s/' . $token)->with('error', 'La pasarela de pago no está disponible en este momento.');
+        }
+
         $reqModel  = model(SecondOpinionRequestModel::class);
         $soRequest = $reqModel->findByPublicToken($token);
 
@@ -244,11 +250,23 @@ class SecondOpinionPublicController extends BaseController
             return redirect()->to('/request-report/s/' . $token)->with('error', 'Esta solicitud no requiere pago pendiente.');
         }
 
+        // Evitar doble cobro si la sesión anterior ya fue pagada pero aún no llegó el webhook
+        $existingSessionId = trim((string) ($soRequest['stripe_session_id'] ?? ''));
+        if ($existingSessionId !== '') {
+            $check = $stripe->retrieveCheckoutSession($existingSessionId);
+            if ($check['ok'] && ! empty($check['data'])) {
+                $details = StripeService::extractPaymentDetails($check['data']);
+                if ($details['payment_status'] === 'paid') {
+                    $this->markRequestAsPaid($soRequest, $details);
+                    return redirect()->to('/request-report/s/' . $token);
+                }
+            }
+        }
+
         $tariff = ! empty($soRequest['tariff_id'])
             ? model(SecondOpinionTariffModel::class)->find((int) $soRequest['tariff_id'])
             : null;
 
-        $stripe     = new StripeService();
         $successUrl = base_url('request-report/s/' . $token) . '?session_id={CHECKOUT_SESSION_ID}';
         $cancelUrl  = base_url('request-report/s/' . $token) . '?cancelled=1';
 
@@ -421,10 +439,15 @@ class SecondOpinionPublicController extends BaseController
         $primaryOrthancId  = null;
         $detectedModality  = null;
         $registeredCount   = 0;
+        $conflictCount     = 0;
 
         foreach ($studyIds as $orthancId) {
             $reg = $this->registerStudyFromSecondOpinion($orthanc, $orthancId, $soRequest, $centerId);
             if ($reg === null) {
+                continue;
+            }
+            if (! empty($reg['conflict'])) {
+                $conflictCount++;
                 continue;
             }
             $registeredCount++;
@@ -436,7 +459,22 @@ class SecondOpinionPublicController extends BaseController
         }
 
         if ($primaryStudyUid === null) {
-            return $this->response->setStatusCode(500)->setJSON(['ok' => false, 'error' => 'Las imágenes llegaron al PACS pero no se pudo registrar el estudio.']);
+            $revertToAwaitingUpload();
+            $this->removeDirectory($this->stagingDir($token));
+
+            if ($conflictCount > 0) {
+                return $this->response->setStatusCode(409)->setJSON([
+                    'ok'        => false,
+                    'error'     => 'Este estudio DICOM ya existe en el PACS (por ejemplo, de una solicitud anterior). Sube un estudio diferente o contacta con soporte.',
+                    'csrf_hash' => csrf_hash(),
+                ]);
+            }
+
+            return $this->response->setStatusCode(500)->setJSON([
+                'ok'        => false,
+                'error'     => 'Las imágenes llegaron al PACS pero no se pudo registrar el estudio.',
+                'csrf_hash' => csrf_hash(),
+            ]);
         }
 
         // Guardar informe previo opcional si fue adjuntado en el paso final (validando MIME real con finfo)
@@ -537,13 +575,25 @@ class SecondOpinionPublicController extends BaseController
         $object   = is_array($event['data']['object'] ?? null) ? $event['data']['object'] : [];
         $reqModel = model(SecondOpinionRequestModel::class);
 
-        if ($type === 'checkout.session.completed') {
+        if ($type === 'checkout.session.completed' || $type === 'checkout.session.async_payment_succeeded') {
             $sessionId = (string) ($object['id'] ?? '');
             $soRequest = $sessionId !== '' ? $reqModel->findByStripeSessionId($sessionId) : null;
 
+            // Fallback por metadata.request_id por si el usuario pagó una sesión previa tras generar un reintento
+            if ($soRequest === null && is_array($object['metadata'] ?? null)) {
+                $metaReqId = (int) ($object['metadata']['request_id'] ?? 0);
+                if ($metaReqId > 0) {
+                    $candidate = $reqModel->find($metaReqId);
+                    $metaCode  = (string) ($object['metadata']['tracking_code'] ?? '');
+                    if ($candidate !== null && ($metaCode === '' || $metaCode === (string) ($candidate['tracking_code'] ?? ''))) {
+                        $soRequest = $candidate;
+                    }
+                }
+            }
+
             if ($soRequest !== null && (string) ($object['payment_status'] ?? '') === 'paid') {
                 // Consultamos la sesión expandida para capturar también receipt_url
-                $expanded = $stripe->retrieveCheckoutSession($sessionId);
+                $expanded = $sessionId !== '' ? $stripe->retrieveCheckoutSession($sessionId) : ['ok' => false];
                 $details  = ($expanded['ok'] && ! empty($expanded['data']))
                     ? StripeService::extractPaymentDetails($expanded['data'])
                     : StripeService::extractPaymentDetails($object);
@@ -553,7 +603,11 @@ class SecondOpinionPublicController extends BaseController
         } elseif ($type === 'checkout.session.expired') {
             $sessionId = (string) ($object['id'] ?? '');
             $soRequest = $sessionId !== '' ? $reqModel->findByStripeSessionId($sessionId) : null;
-            if ($soRequest !== null && $soRequest['status'] === SecondOpinionRequestModel::STATUS_AWAITING_PAYMENT) {
+            if (
+                $soRequest !== null
+                && $soRequest['status'] === SecondOpinionRequestModel::STATUS_AWAITING_PAYMENT
+                && $sessionId === (string) ($soRequest['stripe_session_id'] ?? '')
+            ) {
                 $reqModel->update((int) $soRequest['id'], [
                     'status'                => SecondOpinionRequestModel::STATUS_CANCELLED,
                     'stripe_payment_status' => 'expired',
@@ -564,10 +618,16 @@ class SecondOpinionPublicController extends BaseController
             if ($piId !== '') {
                 $soRequest = $reqModel->where('stripe_payment_intent_id', $piId)->first();
                 if ($soRequest !== null) {
-                    $reqModel->update((int) $soRequest['id'], [
-                        'status'                => SecondOpinionRequestModel::STATUS_REFUNDED,
-                        'stripe_payment_status' => 'refunded',
-                    ]);
+                    if (! empty($object['refunded'])) {
+                        $reqModel->update((int) $soRequest['id'], [
+                            'status'                => SecondOpinionRequestModel::STATUS_REFUNDED,
+                            'stripe_payment_status' => 'refunded',
+                        ]);
+                    } elseif ((int) ($object['amount_refunded'] ?? 0) > 0) {
+                        $reqModel->update((int) $soRequest['id'], [
+                            'stripe_payment_status' => 'partially_refunded',
+                        ]);
+                    }
                 }
             }
         }
@@ -945,7 +1005,11 @@ class SecondOpinionPublicController extends BaseController
             $studyModel->update((int) $existing['id'], $payload);
         } else {
             // Nunca sobrescribir metadatos ni centro de un estudio existente ajeno a esta solicitud
-            return null;
+            return [
+                'study_uid' => $studyUid,
+                'modality'  => $modality,
+                'conflict'  => true,
+            ];
         }
 
         return [

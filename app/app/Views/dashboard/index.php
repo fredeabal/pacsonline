@@ -1,6 +1,27 @@
 <?php /** Vista principal del Dashboard adaptada al rol: Supervisor, Médico, Usuario u Observador. */ ?>
 <?= view('template/header') ?>
 
+<style>
+  @media (max-width: 575.98px) {
+    .dashboard-quick-actions {
+      display: grid !important;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      width: 100%;
+    }
+    .dashboard-quick-actions .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.45rem 0.6rem;
+      white-space: nowrap;
+    }
+    .dashboard-quick-actions .btn:only-child,
+    .dashboard-quick-actions.actions-odd > .btn:first-child {
+      grid-column: 1 / -1;
+    }
+  }
+</style>
+
 <div class="row">
   <div class="col-12 mb-4">
     <div class="card border-0 shadow-sm">
@@ -20,7 +41,7 @@
             <p class="text-muted mb-0">Gestiona estudios, informes médicos, usuarios, centros remitentes y configuración de la plataforma.</p>
           <?php endif; ?>
         </div>
-        <div class="d-flex flex-wrap gap-2">
+        <div class="d-flex flex-wrap gap-2 dashboard-quick-actions<?= $roleMode === 'medico' ? ' actions-odd' : '' ?>">
           <?php if ($roleMode === 'medico'): ?>
             <a href="<?= base_url('reports') ?>" class="btn btn-sm btn-primary">
               <i class="ti ti-stethoscope me-1"></i> Ir al Worklist

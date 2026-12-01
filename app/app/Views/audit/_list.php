@@ -117,11 +117,11 @@ $hasActiveFilters = ($categoryVal !== 'all' || $dateVal !== 'all' || $qVal !== '
               </td>
               <td class="text-nowrap">
                 <?php if ($studyUid !== ''): ?>
-                  <a href="<?= base_url('studies/case/' . rawurlencode($studyUid)) ?>" class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2 fw-semibold text-decoration-none" title="Ir al estudio (<?= esc($actionCode) ?>)">
+                  <a href="<?= base_url('studies/case/' . rawurlencode($studyUid)) ?>" class="badge bg-primary-subtle text-primary border border-primary-subtle fs-2 fw-semibold text-decoration-none text-truncate d-inline-block align-middle" style="max-width: 160px;" title="Ir al estudio (<?= esc($actionLabel) ?>)">
                     <?= esc($actionLabel) ?>
                   </a>
                 <?php else: ?>
-                  <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle fs-2 fw-semibold" title="<?= esc($actionCode) ?>">
+                  <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle fs-2 fw-semibold text-truncate d-inline-block align-middle" style="max-width: 160px;" title="<?= esc($actionLabel) ?>">
                     <?= esc($actionLabel) ?>
                   </span>
                 <?php endif; ?>

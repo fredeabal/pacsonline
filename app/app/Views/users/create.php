@@ -39,20 +39,34 @@
             <option value="observador" <?= $selectedRole === 'observador' ? 'selected' : '' ?>>Observador</option>
             <option value="usuario" <?= $selectedRole === 'usuario' ? 'selected' : '' ?>>Usuario</option>
             <option value="medico" <?= $selectedRole === 'medico' ? 'selected' : '' ?>>Médico</option>
+            <option value="admin_centro" <?= $selectedRole === 'admin_centro' ? 'selected' : '' ?>>Admin de Centro</option>
             <option value="admin" <?= $selectedRole === 'admin' ? 'selected' : '' ?>>Supervisor</option>
           </select>
         </div>
 
         <div class="col-md-6 <?= $isSupervisor ? 'd-none' : '' ?>" id="centerCol">
-          <label for="center_id" class="form-label fw-semibold">Ámbito de centros</label>
-          <select class="form-select" id="center_id" name="center_id">
-            <option value="">-- Todos los centros --</option>
-            <?php foreach ($centers ?? [] as $c): ?>
-              <option value="<?= (int) $c['id'] ?>" <?= (string) old('center_id') === (string) $c['id'] ? 'selected' : '' ?>>
-                <?= esc($c['name']) ?> (<?= esc($c['ae_title']) ?>)
-              </option>
-            <?php endforeach; ?>
-          </select>
+          <label for="center_id" class="form-label fw-semibold">Ámbito de centros <span id="centerRequiredMark" class="text-danger <?= $selectedRole === 'admin_centro' ? '' : 'd-none' ?>">*</span></label>
+          <div id="centerSingleWrap" class="<?= $selectedRole === 'medico' ? 'd-none' : '' ?>">
+            <select class="form-select" id="center_id" name="center_id" <?= $selectedRole === 'admin_centro' ? 'required' : '' ?> <?= $selectedRole === 'medico' ? 'disabled' : '' ?>>
+              <option value="">-- Todos los centros --</option>
+              <?php foreach ($centers ?? [] as $c): ?>
+                <option value="<?= (int) $c['id'] ?>" <?= (string) old('center_id') === (string) $c['id'] ? 'selected' : '' ?>>
+                  <?= esc($c['name']) ?> (<?= esc($c['ae_title']) ?>)
+                </option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+          <?php $oldCenterIds = array_map('intval', (array) old('center_ids', [])); ?>
+          <div id="centerMultiWrap" class="<?= $selectedRole === 'medico' ? '' : 'd-none' ?>">
+            <select class="form-select" id="center_ids" name="center_ids[]" multiple data-placeholder="Todos los centros" <?= $selectedRole === 'medico' ? '' : 'disabled' ?>>
+              <?php foreach ($centers ?? [] as $c): ?>
+                <option value="<?= (int) $c['id'] ?>" <?= in_array((int) $c['id'], $oldCenterIds, true) ? 'selected' : '' ?>>
+                  <?= esc($c['name']) ?> (<?= esc($c['ae_title']) ?>)
+                </option>
+              <?php endforeach; ?>
+            </select>
+            <div class="form-text">Déjalo vacío para dar acceso a todos los centros, o elige uno o varios.</div>
+          </div>
         </div>
 
         <div class="col-md-6 doctor-only-field <?= ! $showsMedical ? 'd-none' : '' ?>">
@@ -99,13 +113,26 @@
     const roleSelect = document.getElementById('role');
     const roleCol = document.getElementById('roleCol');
     const centerCol = document.getElementById('centerCol');
+    const centerSingleWrap = document.getElementById('centerSingleWrap');
+    const centerMultiWrap = document.getElementById('centerMultiWrap');
     const centerSelect = document.getElementById('center_id');
+    const centerMultiSelect = document.getElementById('center_ids');
+    const centerRequiredMark = document.getElementById('centerRequiredMark');
     const doctorFields = document.querySelectorAll('.doctor-only-field');
     if (!roleSelect) return;
 
+    if (window.jQuery && window.jQuery.fn && window.jQuery.fn.select2 && centerMultiSelect) {
+      window.jQuery(centerMultiSelect).select2({
+        width: '100%',
+        placeholder: 'Todos los centros',
+        allowClear: true
+      });
+    }
+
     function toggleRoleFields() {
-      const isMedico = roleSelect.value === 'medico';
-      const isAdmin  = roleSelect.value === 'admin';
+      const isMedico      = roleSelect.value === 'medico';
+      const isAdmin       = roleSelect.value === 'admin';
+      const isAdminCentro = roleSelect.value === 'admin_centro';
       if (roleCol) {
         roleCol.classList.toggle('col-12', isAdmin);
         roleCol.classList.toggle('col-md-6', !isAdmin);
@@ -113,6 +140,18 @@
       if (centerCol) {
         centerCol.classList.toggle('d-none', isAdmin);
         if (isAdmin && centerSelect) centerSelect.value = '';
+      }
+      if (centerSingleWrap) centerSingleWrap.classList.toggle('d-none', isMedico);
+      if (centerMultiWrap) centerMultiWrap.classList.toggle('d-none', !isMedico);
+      if (centerSelect) {
+        centerSelect.disabled = isMedico || isAdmin;
+        centerSelect.required = isAdminCentro;
+      }
+      if (centerMultiSelect) {
+        centerMultiSelect.disabled = !isMedico;
+      }
+      if (centerRequiredMark) {
+        centerRequiredMark.classList.toggle('d-none', !isAdminCentro);
       }
       doctorFields.forEach(function(el) {
         el.classList.toggle('d-none', !isMedico);

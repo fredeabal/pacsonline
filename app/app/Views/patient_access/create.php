@@ -59,7 +59,7 @@
             <label class="form-check-label fw-semibold" for="allow_download">
               Permitir descarga del estudio DICOM (.zip)
             </label>
-            <div class="form-text">El paciente siempre podrá abrir el visor OHIF y descargar su informe PDF cuando esté firmado.</div>
+            <div class="form-text">El paciente siempre podrá abrir el visor DICOM y descargar su informe PDF cuando esté firmado.</div>
           </div>
         </div>
       </div>

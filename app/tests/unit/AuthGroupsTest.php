@@ -15,10 +15,11 @@ final class AuthGroupsTest extends CIUnitTestCase
 
         $this->assertSame('observador', $config->defaultGroup);
         $this->assertArrayHasKey('admin', $config->groups);
+        $this->assertArrayHasKey('admin_centro', $config->groups);
         $this->assertArrayHasKey('medico', $config->groups);
         $this->assertArrayHasKey('usuario', $config->groups);
         $this->assertArrayHasKey('observador', $config->groups);
-        $this->assertCount(4, $config->groups);
+        $this->assertCount(5, $config->groups);
     }
 
     public function testMedicoOnlyReviewsAndNeverUploadsOrManagesUsers(): void

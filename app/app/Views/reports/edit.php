@@ -39,7 +39,7 @@
     <h5 class="mb-0 text-primary fw-semibold">Datos del estudio</h5>
     <div class="d-flex flex-wrap gap-2">
       <a href="<?= ohif_url($studyUid) ?>" target="_blank" class="btn btn-sm btn-primary">
-        <i class="ti ti-eye me-1"></i> Abrir Imágenes en OHIF
+        <i class="ti ti-eye me-1"></i> Ver DICOM
       </a>
       <a href="<?= base_url('studies/case/' . urlencode($studyUid)) ?>" class="btn btn-sm btn-outline-primary">
         <i class="ti ti-paperclip me-1"></i> Ficha del Caso
@@ -200,6 +200,27 @@
         <textarea class="d-none" id="clinical_history" name="clinical_history"><?= esc(old('clinical_history', $report['clinical_history'] ?? ($study['clinical_notes'] ?? ''))) ?></textarea>
         <textarea class="d-none" id="findings" name="findings"><?= esc(old('findings', $report['findings'] ?? '')) ?></textarea>
         <textarea class="d-none" id="impression" name="impression"><?= esc(old('impression', $report['impression'] ?? '')) ?></textarea>
+      </div>
+
+      <!-- Imágenes clave (Key Images) para el PDF -->
+      <?php $initialKeyImages = $keyImages ?? []; ?>
+      <div class="mb-4" id="keyImagesSection">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <label class="form-label fw-semibold mb-0">
+            Imágenes clave en PDF (opcional)
+            <span class="text-muted fw-normal small ms-1" id="keyImagesCountBadge">(<?= count($initialKeyImages) ?>/3)</span>
+          </label>
+          <span class="text-muted small d-none" id="keyImagesStatus"></span>
+        </div>
+
+        <div id="keyImagesDropzone" class="dropzone-modern-wrapper p-3 rounded border border-2 border-dashed border-secondary-subtle text-center bg-body-tertiary">
+          <input type="file" id="keyImagesFileInput" class="visually-hidden" accept="image/png,image/jpeg,image/webp" multiple>
+          <div class="row g-2 text-start<?= empty($initialKeyImages) ? ' d-none' : ' mb-3' ?>" id="keyImagesGrid"></div>
+          <h6 class="fw-semibold mb-2">Pega o sube tus imágenes clave</h6>
+          <button type="button" class="btn btn-sm btn-outline-primary px-3" id="keyImagesPickBtn" <?= count($initialKeyImages) >= 3 ? 'disabled' : '' ?>>
+            <i class="ti ti-photo-plus me-1"></i> Añadir imagen
+          </button>
+        </div>
       </div>
 
       <?php if (empty($canSignReport)): ?>
@@ -505,6 +526,15 @@
       placeholder: 'Redacta el informe médico aquí…',
       modules: { toolbar: quillToolbar },
     });
+
+    // Evitar que Quill pegue imágenes gigantes dentro del texto; las capturas van a "Imágenes clave en PDF".
+    const clipboardModule = reportQuill.getModule('clipboard');
+    if (clipboardModule && typeof clipboardModule.addMatcher === 'function') {
+      const Delta = Quill.import('delta');
+      clipboardModule.addMatcher('IMG', function() {
+        return new Delta();
+      });
+    }
 
     const toolbarModule = reportQuill.getModule('toolbar');
     if (toolbarModule && toolbarModule.container) {
@@ -1390,6 +1420,375 @@
         previewBtn.innerHTML = originalHtml;
       }
     });
+  })();
+
+  // Gestión de Imágenes Clave (Key Images): copiar/pegar (Ctrl+V/Cmd+V), drag&drop, subida, pie de figura y orden.
+  (function() {
+    const MAX_IMAGES = 3;
+    const grid       = document.getElementById('keyImagesGrid');
+    const dropzone   = document.getElementById('keyImagesDropzone');
+    const countBadge = document.getElementById('keyImagesCountBadge');
+    const statusEl   = document.getElementById('keyImagesStatus');
+    const pickBtn    = document.getElementById('keyImagesPickBtn');
+    const fileInput  = document.getElementById('keyImagesFileInput');
+    if (!grid || !dropzone || !pickBtn || !fileInput) return;
+
+    const uploadUrl  = <?= json_encode(base_url('reports/key-images/' . urlencode($studyUid) . '/upload')) ?>;
+    const reorderUrl = <?= json_encode(base_url('reports/key-images/' . urlencode($studyUid) . '/reorder')) ?>;
+    const baseImgUrl = <?= json_encode(base_url('reports/key-images')) ?>;
+
+    let items = <?= json_encode(array_values(array_map(static function (array $img): array {
+        return [
+            'id'      => (int) $img['id'],
+            'url'     => base_url('reports/key-images/' . (int) $img['id']),
+            'caption' => (string) ($img['caption'] ?? ''),
+        ];
+    }, $keyImages ?? [])), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?>;
+
+    let uploadingCount = 0;
+
+    function syncCsrf(nextHash) {
+      if (!nextHash) return;
+      csrfTokenHash = nextHash;
+      document.querySelectorAll('input[name="' + csrfTokenName + '"]').forEach(function(inp) {
+        inp.value = nextHash;
+      });
+    }
+
+    function currentCsrf() {
+      const inp = document.querySelector('input[name="' + csrfTokenName + '"]');
+      return (inp && inp.value) ? inp.value : csrfTokenHash;
+    }
+
+    function setStatus(text, isBusy) {
+      if (!statusEl) return;
+      if (!text) {
+        statusEl.classList.add('d-none');
+        statusEl.innerHTML = '';
+        return;
+      }
+      statusEl.classList.remove('d-none');
+      statusEl.innerHTML = isBusy
+        ? '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span>' + text
+        : text;
+    }
+
+    function showError(msg) {
+      if (typeof Swal !== 'undefined') {
+        Swal.fire({ icon: 'error', title: 'Imágenes clave', text: msg });
+      } else {
+        alert(msg);
+      }
+    }
+
+    function render() {
+      grid.innerHTML = '';
+      if (countBadge) countBadge.textContent = '(' + items.length + '/' + MAX_IMAGES + ')';
+      pickBtn.disabled = items.length >= MAX_IMAGES || uploadingCount > 0;
+      grid.classList.toggle('d-none', items.length === 0);
+      grid.classList.toggle('mb-3', items.length > 0);
+
+      items.forEach(function(item, idx) {
+        const col = document.createElement('div');
+        col.className = 'col-12 col-sm-4';
+
+        const card = document.createElement('div');
+        card.className = 'border rounded-2 bg-body p-1 h-100 d-flex flex-column';
+
+        const thumbWrap = document.createElement('div');
+        thumbWrap.className = 'position-relative rounded-1 overflow-hidden d-flex align-items-center justify-content-center mb-1';
+        thumbWrap.style.cssText = 'height: 96px; background: #0f172a;';
+
+        const img = document.createElement('img');
+        img.src = item.url;
+        img.alt = 'Fig. ' + (idx + 1);
+        img.style.cssText = 'max-width: 100%; max-height: 96px; object-fit: contain; display: block;';
+        thumbWrap.appendChild(img);
+
+        const figBadge = document.createElement('span');
+        figBadge.className = 'badge bg-dark bg-opacity-75 text-white position-absolute top-0 start-0 m-1';
+        figBadge.style.fontSize = '0.65rem';
+        figBadge.textContent = 'Fig. ' + (idx + 1);
+        thumbWrap.appendChild(figBadge);
+
+        const controls = document.createElement('div');
+        controls.className = 'position-absolute top-0 end-0 m-1 d-flex gap-1';
+
+        if (idx > 0) {
+          const leftBtn = document.createElement('button');
+          leftBtn.type = 'button';
+          leftBtn.className = 'btn btn-xs btn-dark bg-opacity-75 border-0 p-0 d-flex align-items-center justify-content-center';
+          leftBtn.style.cssText = 'width: 22px; height: 22px;';
+          leftBtn.title = 'Mover a la izquierda';
+          leftBtn.innerHTML = '<i class="ti ti-chevron-left" style="font-size: 0.75rem;"></i>';
+          leftBtn.addEventListener('click', function() { moveItem(idx, idx - 1); });
+          controls.appendChild(leftBtn);
+        }
+
+        if (idx < items.length - 1) {
+          const rightBtn = document.createElement('button');
+          rightBtn.type = 'button';
+          rightBtn.className = 'btn btn-xs btn-dark bg-opacity-75 border-0 p-0 d-flex align-items-center justify-content-center';
+          rightBtn.style.cssText = 'width: 22px; height: 22px;';
+          rightBtn.title = 'Mover a la derecha';
+          rightBtn.innerHTML = '<i class="ti ti-chevron-right" style="font-size: 0.75rem;"></i>';
+          rightBtn.addEventListener('click', function() { moveItem(idx, idx + 1); });
+          controls.appendChild(rightBtn);
+        }
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-xs btn-danger border-0 p-0 d-flex align-items-center justify-content-center';
+        delBtn.style.cssText = 'width: 22px; height: 22px;';
+        delBtn.title = 'Eliminar imagen';
+        delBtn.innerHTML = '<i class="ti ti-x" style="font-size: 0.75rem;"></i>';
+        delBtn.addEventListener('click', function() { deleteItem(item.id); });
+        controls.appendChild(delBtn);
+
+        thumbWrap.appendChild(controls);
+        card.appendChild(thumbWrap);
+
+        const capInput = document.createElement('input');
+        capInput.type = 'text';
+        capInput.className = 'form-control form-control-sm';
+        capInput.style.fontSize = '0.75rem';
+        capInput.maxLength = 255;
+        capInput.placeholder = 'Pie de figura (opcional)';
+        capInput.value = item.caption || '';
+        capInput.addEventListener('keydown', function(ev) {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            capInput.blur();
+          }
+        });
+        capInput.addEventListener('blur', function() {
+          const nextVal = capInput.value.trim();
+          if (nextVal !== (item.caption || '')) {
+            saveCaption(item.id, nextVal);
+          }
+        });
+        card.appendChild(capInput);
+
+        col.appendChild(card);
+        grid.appendChild(col);
+      });
+    }
+
+    async function uploadFile(file) {
+      if (items.length >= MAX_IMAGES) {
+        showError('Máximo ' + MAX_IMAGES + ' imágenes clave por informe.');
+        return;
+      }
+      uploadingCount++;
+      setStatus('Subiendo imagen...', true);
+      pickBtn.disabled = true;
+
+      try {
+        const fd = new FormData();
+        fd.append(csrfTokenName, currentCsrf());
+        fd.append('image', file, file.name || 'captura.png');
+
+        const resp = await fetch(uploadUrl, {
+          method: 'POST',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          body: fd
+        });
+        syncCsrf(resp.headers.get('X-CSRF-Hash'));
+        const data = await resp.json().catch(function() { return {}; });
+        if (data.csrf_hash) syncCsrf(data.csrf_hash);
+
+        if (!resp.ok || !data.image) {
+          showError(data.error || 'No se pudo guardar la imagen clave.');
+          return;
+        }
+
+        items.push({
+          id: data.image.id,
+          url: data.image.url,
+          caption: data.image.caption || ''
+        });
+        render();
+        setStatus('Imagen añadida', false);
+        setTimeout(function() { if (uploadingCount === 0) setStatus('', false); }, 1800);
+      } catch (err) {
+        showError('Error de conexión al subir la imagen.');
+      } finally {
+        uploadingCount = Math.max(0, uploadingCount - 1);
+        if (uploadingCount === 0 && statusEl && statusEl.textContent.indexOf('Subiendo') !== -1) {
+          setStatus('', false);
+        }
+        render();
+      }
+    }
+
+    async function saveCaption(id, caption) {
+      setStatus('Guardando pie...', true);
+      try {
+        const body = new URLSearchParams();
+        body.set(csrfTokenName, currentCsrf());
+        body.set('caption', caption);
+
+        const resp = await fetch(baseImgUrl + '/' + id + '/caption', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: body.toString()
+        });
+        syncCsrf(resp.headers.get('X-CSRF-Hash'));
+        const data = await resp.json().catch(function() { return {}; });
+        if (data.csrf_hash) syncCsrf(data.csrf_hash);
+
+        if (resp.ok) {
+          const found = items.find(function(x) { return x.id === id; });
+          if (found) found.caption = caption;
+          setStatus('Pie guardado', false);
+          setTimeout(function() { setStatus('', false); }, 1400);
+        } else {
+          setStatus('', false);
+          showError(data.error || 'No se pudo guardar el pie de figura.');
+        }
+      } catch (err) {
+        setStatus('', false);
+      }
+    }
+
+    async function moveItem(fromIdx, toIdx) {
+      if (toIdx < 0 || toIdx >= items.length) return;
+      const moved = items.splice(fromIdx, 1)[0];
+      items.splice(toIdx, 0, moved);
+      render();
+
+      try {
+        const body = new URLSearchParams();
+        body.set(csrfTokenName, currentCsrf());
+        body.set('order', items.map(function(x) { return x.id; }).join(','));
+
+        const resp = await fetch(reorderUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: body.toString()
+        });
+        syncCsrf(resp.headers.get('X-CSRF-Hash'));
+        const data = await resp.json().catch(function() { return {}; });
+        if (data.csrf_hash) syncCsrf(data.csrf_hash);
+      } catch (err) {
+        // Mantiene el estado local si hubo error transitorio
+      }
+    }
+
+    async function deleteItem(id) {
+      setStatus('Eliminando...', true);
+      try {
+        const body = new URLSearchParams();
+        body.set(csrfTokenName, currentCsrf());
+
+        const resp = await fetch(baseImgUrl + '/' + id + '/delete', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-Requested-With': 'XMLHttpRequest'
+          },
+          body: body.toString()
+        });
+        syncCsrf(resp.headers.get('X-CSRF-Hash'));
+        const data = await resp.json().catch(function() { return {}; });
+        if (data.csrf_hash) syncCsrf(data.csrf_hash);
+
+        if (!resp.ok) {
+          showError(data.error || 'No se pudo eliminar la imagen.');
+          return;
+        }
+        items = items.filter(function(x) { return x.id !== id; });
+        render();
+      } catch (err) {
+        showError('Error de conexión al eliminar la imagen.');
+      } finally {
+        setStatus('', false);
+      }
+    }
+
+    async function handleFiles(fileList) {
+      const arr = Array.from(fileList || []).filter(function(f) {
+        return f && f.type && f.type.indexOf('image/') === 0;
+      });
+      for (let i = 0; i < arr.length; i++) {
+        if (items.length >= MAX_IMAGES) {
+          showError('Solo se permiten hasta ' + MAX_IMAGES + ' imágenes clave por informe.');
+          break;
+        }
+        await uploadFile(arr[i]);
+      }
+    }
+
+    pickBtn.addEventListener('click', function() {
+      fileInput.value = '';
+      fileInput.click();
+    });
+
+    fileInput.addEventListener('change', function() {
+      handleFiles(fileInput.files);
+    });
+
+    // Drag & drop sobre el recuadro de imágenes clave
+    ['dragenter', 'dragover'].forEach(function(evtName) {
+      dropzone.addEventListener(evtName, function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        dropzone.classList.add('border-primary');
+      });
+    });
+    ['dragleave', 'drop'].forEach(function(evtName) {
+      dropzone.addEventListener(evtName, function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        dropzone.classList.remove('border-primary');
+      });
+    });
+    dropzone.addEventListener('drop', function(e) {
+      if (e.dataTransfer && e.dataTransfer.files) {
+        handleFiles(e.dataTransfer.files);
+      }
+    });
+
+    // Pegar imagen desde el portapapeles (Ctrl+V / Cmd+V) en cualquier parte del editor
+    window.addEventListener('paste', function(e) {
+      const cd = e.clipboardData;
+      if (!cd) return;
+      const imageFiles = [];
+      if (cd.items && cd.items.length) {
+        for (let i = 0; i < cd.items.length; i++) {
+          const it = cd.items[i];
+          if (it.kind === 'file' && it.type && it.type.indexOf('image/') === 0) {
+            const f = it.getAsFile();
+            if (f) imageFiles.push(f);
+          }
+        }
+      } else if (cd.files && cd.files.length) {
+        for (let i = 0; i < cd.files.length; i++) {
+          const f = cd.files[i];
+          if (f && f.type && f.type.indexOf('image/') === 0) {
+            imageFiles.push(f);
+          }
+        }
+      }
+      if (imageFiles.length > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        handleFiles(imageFiles);
+        const sec = document.getElementById('keyImagesSection');
+        if (sec && typeof sec.scrollIntoView === 'function') {
+          sec.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
+    }, true);
+
+    render();
   })();
 </script>
 <?= $this->endSection() ?>

@@ -180,7 +180,7 @@
                     </li>
                     <li>
                       <a class="dropdown-item d-flex align-items-center gap-2" href="<?= ohif_url($uid) ?>" target="_blank">
-                        <i class="ti ti-eye fs-5"></i> Abrir en OHIF
+                        <i class="ti ti-eye fs-5"></i> Ver DICOM
                       </a>
                     </li>
                     <li>
@@ -245,7 +245,7 @@
                   </li>
                   <li>
                     <a class="dropdown-item d-flex align-items-center gap-2" href="<?= ohif_url($uid) ?>" target="_blank">
-                      <i class="ti ti-eye fs-5"></i> Abrir en OHIF
+                      <i class="ti ti-eye fs-5"></i> Ver DICOM
                     </a>
                   </li>
                   <li>

@@ -176,9 +176,6 @@
     <h5 class="mb-0 text-primary fw-semibold">Probar conexión IA</h5>
   </div>
   <div class="card-body">
-    <p class="text-muted small mb-3">
-      Guarda primero los cambios y pulsa para comprobar que el proveedor y modelo seleccionados responden correctamente.
-    </p>
     <form action="<?= base_url('settings/test-ai') ?>" method="post">
       <?= csrf_field() ?>
       <div class="d-grid d-sm-flex justify-content-sm-center">

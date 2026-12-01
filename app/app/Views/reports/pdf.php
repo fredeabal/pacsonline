@@ -115,6 +115,55 @@
       font-weight: bold;
       color: #0f172a;
     }
+    .key-images-section {
+      margin-top: 12px;
+      margin-bottom: 6px;
+      page-break-inside: avoid;
+    }
+    .key-images-title {
+      font-size: 9.5px;
+      font-weight: bold;
+      color: #1e3a8a;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 2px;
+      margin-bottom: 6px;
+    }
+    .key-images-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 6px 0;
+      table-layout: fixed;
+      margin-left: -6px;
+    }
+    .key-image-cell {
+      width: 33.33%;
+      vertical-align: top;
+      padding: 0;
+    }
+    .key-image-frame {
+      background: #0f172a;
+      border: 1px solid #cbd5e1;
+      border-radius: 3px;
+      padding: 3px;
+      text-align: center;
+      height: 104px;
+    }
+    .key-image-img {
+      max-width: 100%;
+      max-height: 100px;
+      display: block;
+      margin: 0 auto;
+    }
+    .key-image-caption {
+      font-size: 7.5px;
+      color: #475569;
+      text-align: center;
+      margin-top: 3px;
+      line-height: 1.25;
+      word-wrap: break-word;
+    }
     .signature {
       margin-top: 30px;
       width: 260px;
@@ -209,6 +258,28 @@
 
   <?php if (report_plain_text($report['impression'] ?? '') !== ''): ?>
     <div class="report-content impression-box"><?= render_report_html($report['impression'] ?? '') ?></div>
+  <?php endif; ?>
+
+  <?php if (! empty($keyImages)): ?>
+    <div class="key-images-section">
+      <div class="key-images-title">Imágenes Clave</div>
+      <table class="key-images-table">
+        <tr>
+          <?php for ($i = 0; $i < 3; $i++): ?>
+            <td class="key-image-cell">
+              <?php if (isset($keyImages[$i])): ?>
+                <div class="key-image-frame">
+                  <img class="key-image-img" src="<?= $keyImages[$i]['dataUri'] ?>" alt="Fig. <?= $i + 1 ?>" />
+                </div>
+                <div class="key-image-caption">
+                  <strong>Fig. <?= $i + 1 ?></strong><?= $keyImages[$i]['caption'] !== '' ? ': ' . esc($keyImages[$i]['caption']) : '' ?>
+                </div>
+              <?php endif; ?>
+            </td>
+          <?php endfor; ?>
+        </tr>
+      </table>
+    </div>
   <?php endif; ?>
 
   <div class="signature">

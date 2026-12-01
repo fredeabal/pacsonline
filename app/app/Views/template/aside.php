@@ -15,6 +15,11 @@
           $isSupervisor = $user?->can('users.manage') ?? false;
           $canReview    = $user?->can('reports.review') ?? false;
           $canUpload    = $user?->can('studies.upload') ?? false;
+          $canBilling   = ($user?->can('billing.view_all') ?? false)
+              || ($user?->can('billing.view_center') ?? false)
+              || ($user?->can('billing.view_own') ?? false);
+          $canSecondOpinion = ($user?->can('second_opinion.view') ?? false)
+              || ($user?->can('second_opinion.manage') ?? false);
           $isMedicoOnly = $canReview && ! $isSupervisor;
         ?>
 
@@ -38,6 +43,13 @@
                   <span class="hide-menu">Estudios DICOM</span>
                 </a>
               </li>
+            <?php else: ?>
+              <li class="sidebar-item">
+                <a class="sidebar-link" href="<?= base_url('reports') ?>" aria-expanded="false">
+                  <span><i class="ti ti-stethoscope"></i></span>
+                  <span class="hide-menu">Informar Estudios</span>
+                </a>
+              </li>
             <?php endif; ?>
 
             <?php if ($canReview || $isSupervisor): ?>
@@ -48,9 +60,9 @@
                         ->select('medical_reports.id')
                         ->join('studies', 'studies.study_instance_uid = medical_reports.study_instance_uid', 'left')
                         ->whereIn('medical_reports.status', ['in_review', 'draft']);
-                    $scopedCenterId = user_center_id($user);
-                    if ($scopedCenterId !== null) {
-                        $draftQuery->where('studies.center_id', $scopedCenterId);
+                    $scopedCenterIds = user_center_ids($user);
+                    if ($scopedCenterIds !== null) {
+                        $draftQuery->whereIn('studies.center_id', $scopedCenterIds);
                     }
                     if (! $isSupervisor && $user !== null) {
                         $draftQuery->groupStart()
@@ -87,15 +99,45 @@
 
             <?php if ($isMedicoOnly): ?>
               <li class="sidebar-item">
-                <a class="sidebar-link" href="<?= base_url('reports') ?>" aria-expanded="false">
-                  <span><i class="ti ti-stethoscope"></i></span>
-                  <span class="hide-menu">Informar Estudios</span>
-                </a>
-              </li>
-              <li class="sidebar-item">
                 <a class="sidebar-link" href="<?= base_url('templates') ?>" aria-expanded="false">
                   <span><i class="ti ti-template"></i></span>
                   <span class="hide-menu">Mis Plantillas</span>
+                </a>
+              </li>
+            <?php endif; ?>
+
+            <?php if ($canSecondOpinion): ?>
+              <?php
+                $hasPendingOnline = false;
+                try {
+                    $hasPendingOnline = model(\App\Models\SecondOpinionRequestModel::class)
+                        ->select('id')
+                        ->whereNotIn('status', [
+                            \App\Models\SecondOpinionRequestModel::STATUS_COMPLETED,
+                            \App\Models\SecondOpinionRequestModel::STATUS_CANCELLED,
+                            \App\Models\SecondOpinionRequestModel::STATUS_REFUNDED,
+                        ])
+                        ->first() !== null;
+                } catch (\Throwable $e) {
+                    $hasPendingOnline = false;
+                }
+              ?>
+              <li class="sidebar-item">
+                <a class="sidebar-link d-flex align-items-center" href="<?= base_url('second-opinion') ?>" aria-expanded="false">
+                  <span><i class="ti ti-world-upload"></i></span>
+                  <span class="hide-menu">Solicitudes Online</span>
+                  <?php if ($hasPendingOnline): ?>
+                    <span class="rounded-circle bg-warning ms-auto flex-shrink-0 hide-menu" style="width: 8px; height: 8px;" title="Hay solicitudes online pendientes" aria-label="Hay solicitudes online pendientes"></span>
+                  <?php endif; ?>
+                </a>
+              </li>
+            <?php endif; ?>
+
+            <?php if ($canBilling): ?>
+              <li class="sidebar-item">
+                <a class="sidebar-link" href="<?= base_url('billing') ?>" aria-expanded="false">
+                  <span><i class="ti ti-file-invoice"></i></span>
+                  <span class="hide-menu">Liquidación</span>
                 </a>
               </li>
             <?php endif; ?>

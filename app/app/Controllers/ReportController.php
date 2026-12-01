@@ -10,6 +10,7 @@ use App\Libraries\OrthancClient;
 use App\Libraries\ReportPdfService;
 use App\Models\AuditLogModel;
 use App\Models\MedicalReportModel;
+use App\Models\ReportKeyImageModel;
 use App\Models\ReportTemplateModel;
 use App\Models\StudyAttachmentModel;
 use App\Models\StudyModel;
@@ -35,13 +36,18 @@ class ReportController extends BaseController
         $studyModel  = model(StudyModel::class);
         $attModel    = model(StudyAttachmentModel::class);
 
+        $userId          = (int) auth()->id();
+        $isSupervisor    = auth()->user()?->can('users.manage') ?? false;
+        $scopedCenterIds = user_center_ids();
+
         $filter = (string) ($this->request->getGet('status') ?? 'all');
         if (! in_array($filter, ['all', 'pending', 'in_review', 'reported'], true)) {
             $filter = 'all';
         }
-        $scope = (string) ($this->request->getGet('scope') ?? 'all');
+        $defaultScope = (! $isSupervisor && $filter !== 'in_review') ? 'mine' : 'all';
+        $scope        = (string) ($this->request->getGet('scope') ?? $defaultScope);
         if (! in_array($scope, ['all', 'mine'], true)) {
-            $scope = 'all';
+            $scope = $defaultScope;
         }
         $modalityFilter = strtoupper(trim((string) ($this->request->getGet('modality') ?? 'ALL')));
         if ($modalityFilter === '') {
@@ -59,9 +65,6 @@ class ReportController extends BaseController
         $page           = max(1, (int) ($this->request->getGet('page') ?? 1));
         $perPage        = 25;
         $offset         = ($page - 1) * $perPage;
-        $userId         = (int) auth()->id();
-        $isSupervisor   = auth()->user()?->can('users.manage') ?? false;
-        $scopedCenterId = user_center_id();
 
         if (in_array($filter, ['in_review', 'reported'], true)) {
             [$studies, $hasNext, $totalCount] = $this->paginateWorklistFromReports(
@@ -74,11 +77,11 @@ class ReportController extends BaseController
                 $dateTo,
                 $userId,
                 $isSupervisor,
-                $scopedCenterId,
+                $scopedCenterIds,
                 $perPage,
                 $offset
             );
-        } elseif ($scopedCenterId !== null || $scope === 'mine') {
+        } elseif ($scopedCenterIds !== null || $scope === 'mine') {
             [$studies, $hasNext, $totalCount] = $this->paginateWorklistFromStudies(
                 $orthanc,
                 $filter,
@@ -88,7 +91,7 @@ class ReportController extends BaseController
                 $dateFrom,
                 $dateTo,
                 $userId,
-                $scopedCenterId,
+                $scopedCenterIds,
                 $perPage,
                 $offset
             );
@@ -210,12 +213,12 @@ class ReportController extends BaseController
         string $dateTo,
         int $userId,
         bool $isSupervisor,
-        ?int $scopedCenterId,
+        ?array $scopedCenterIds,
         int $perPage,
         int $offset
     ): array {
         $db         = \Config\Database::connect();
-        $buildQuery = static function () use ($db, $filter, $scope, $modalityFilter, $search, $dateFrom, $dateTo, $userId, $isSupervisor, $scopedCenterId) {
+        $buildQuery = static function () use ($db, $filter, $scope, $modalityFilter, $search, $dateFrom, $dateTo, $userId, $isSupervisor, $scopedCenterIds) {
             $builder = $db->table('medical_reports mr')
                 ->join('studies s', 's.study_instance_uid = mr.study_instance_uid', 'left');
 
@@ -236,8 +239,8 @@ class ReportController extends BaseController
             if ($scope === 'mine') {
                 $builder->where('s.assigned_doctor_id', $userId);
             }
-            if ($scopedCenterId !== null) {
-                $builder->where('s.center_id', $scopedCenterId);
+            if ($scopedCenterIds !== null) {
+                $builder->whereIn('s.center_id', $scopedCenterIds);
             }
             if ($modalityFilter !== 'ALL') {
                 $builder->where('s.modality', $modalityFilter);
@@ -307,16 +310,16 @@ class ReportController extends BaseController
         string $dateFrom,
         string $dateTo,
         int $userId,
-        ?int $scopedCenterId,
+        ?array $scopedCenterIds,
         int $perPage,
         int $offset
     ): array {
         $db         = \Config\Database::connect();
-        $buildQuery = static function () use ($db, $filter, $scope, $modalityFilter, $search, $dateFrom, $dateTo, $userId, $scopedCenterId) {
+        $buildQuery = static function () use ($db, $filter, $scope, $modalityFilter, $search, $dateFrom, $dateTo, $userId, $scopedCenterIds) {
             $builder = $db->table('studies s');
 
-            if ($scopedCenterId !== null) {
-                $builder->where('s.center_id', $scopedCenterId);
+            if ($scopedCenterIds !== null) {
+                $builder->whereIn('s.center_id', $scopedCenterIds);
             }
             if ($scope === 'mine') {
                 $builder->where('s.assigned_doctor_id', $userId);
@@ -465,9 +468,9 @@ class ReportController extends BaseController
             return redirect()->to('/')->with('error', 'Sin permiso para informar.');
         }
 
-        $study          = model(StudyModel::class)->findByStudyUid($studyUid);
-        $scopedCenterId = user_center_id($user);
-        if ($scopedCenterId !== null && ! user_can_access_study($user, $study)) {
+        $study           = model(StudyModel::class)->findByStudyUid($studyUid);
+        $scopedCenterIds = user_center_ids($user);
+        if ($scopedCenterIds !== null && ! user_can_access_study($user, $study)) {
             return redirect()->to('/reports')->with('error', 'Sin permiso para informar estudios de otro centro.');
         }
 
@@ -529,15 +532,16 @@ class ReportController extends BaseController
         $tplModel->seedDefaultsForUser((int) auth()->id());
         $templates    = $tplModel->forUser((int) auth()->id());
         $attachments  = model(StudyAttachmentModel::class)->forStudy($studyUid);
+        $keyImages    = model(ReportKeyImageModel::class)->forStudy($studyUid);
         $priorStudies = (new \App\Libraries\PriorStudiesService())->findForStudy(
             $orthanc,
             (string) ($study['patient_id'] ?? ''),
             $studyUid,
-            $scopedCenterId === null,
+            $scopedCenterIds === null,
             true,
             (int) auth()->id(),
             15,
-            $scopedCenterId
+            $scopedCenterIds
         );
 
         $assignedDoctor = ! empty($study['assigned_doctor_id'])
@@ -551,6 +555,7 @@ class ReportController extends BaseController
             'report'         => $report,
             'templates'      => $templates,
             'attachments'    => $attachments,
+            'keyImages'      => $keyImages,
             'priorStudies'   => $priorStudies,
             'canSignReport'  => user_can_sign_report($user, $study),
             'assignedDoctor' => $assignedDoctor,
@@ -802,6 +807,7 @@ class ReportController extends BaseController
         }
 
         $reportModel->delete((int) $report['id']);
+        model(ReportKeyImageModel::class)->deleteAllForStudy($studyUid);
 
         // Eliminar también la copia PDF encapsulada por PACSLine en Orthanc para no dejar duplicados huérfanos
         try {
@@ -1163,5 +1169,307 @@ class ReportController extends BaseController
             'findings'         => $findingsHtml,
             'impression'       => $impressionHtml,
         ];
+    }
+
+    /////////////////////////////////////////////////////////////////////////////
+    // Sube o pega una imagen clave (máx. 4 por estudio) y la optimiza con GD. //
+    /////////////////////////////////////////////////////////////////////////////
+    public function uploadKeyImage(string $studyUid): ResponseInterface
+    {
+        $user = auth()->user();
+        if ($user === null || ! $user->can('reports.review')) {
+            return $this->jsonWithCsrf(['error' => 'Sin permiso para añadir imágenes clave.'], 403);
+        }
+
+        $study  = model(StudyModel::class)->findByStudyUid($studyUid);
+        $report = model(MedicalReportModel::class)->findByStudyUid($studyUid);
+        if (user_center_id($user) !== null && ! user_can_access_study($user, $study)) {
+            return $this->jsonWithCsrf(['error' => 'Sin permiso para estudios de otro centro.'], 403);
+        }
+        if (! user_can_modify_report($user, $report, $study)) {
+            return $this->jsonWithCsrf(['error' => 'Este informe ya fue firmado; solo el médico firmante puede modificarlo.'], 403);
+        }
+
+        $keyImgModel = model(ReportKeyImageModel::class);
+        if ($keyImgModel->countForStudy($studyUid) >= ReportKeyImageModel::MAX_PER_STUDY) {
+            return $this->jsonWithCsrf([
+                'error' => 'Máximo ' . ReportKeyImageModel::MAX_PER_STUDY . ' imágenes clave por informe.',
+            ], 422);
+        }
+
+        $file = $this->request->getFile('image');
+        if ($file === null || ! $file->isValid()) {
+            return $this->jsonWithCsrf(['error' => 'No se recibió una imagen válida.'], 422);
+        }
+        if ($file->getSize() > 10 * 1024 * 1024) {
+            return $this->jsonWithCsrf(['error' => 'La imagen supera el tamaño máximo permitido (10 MB).'], 422);
+        }
+
+        $rawBytes = @file_get_contents($file->getTempName());
+        if ($rawBytes === false || $rawBytes === '') {
+            return $this->jsonWithCsrf(['error' => 'No se pudo leer la imagen subida.'], 422);
+        }
+
+        $finfo    = new \finfo(FILEINFO_MIME_TYPE);
+        $realMime = (string) $finfo->buffer($rawBytes);
+        $allowed  = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+        if (! in_array($realMime, $allowed, true)) {
+            return $this->jsonWithCsrf(['error' => 'Formato no permitido. Usa PNG, JPG o WEBP.'], 422);
+        }
+
+        $yearMonth   = date('Y') . '/' . date('m');
+        $studyFolder = substr(hash('sha256', $studyUid), 0, 12);
+        $relDir      = $yearMonth . '/' . $studyFolder;
+        $absDir      = ReportKeyImageModel::baseDir() . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relDir);
+
+        if (! is_dir($absDir) && ! @mkdir($absDir, 0775, true) && ! is_dir($absDir)) {
+            return $this->jsonWithCsrf(['error' => 'No se pudo crear la carpeta de imágenes clave.'], 500);
+        }
+
+        $filename    = date('Ymd_His') . '_' . bin2hex(random_bytes(4)) . '.jpg';
+        $absPath     = $absDir . DIRECTORY_SEPARATOR . $filename;
+        $storedPath  = $relDir . '/' . $filename;
+        $finalMime   = 'image/jpeg';
+        $savedSize   = $this->optimizeKeyImage($rawBytes, $absPath);
+
+        if ($savedSize === null) {
+            return $this->jsonWithCsrf(['error' => 'La imagen no es válida o está dañada (no se pudo procesar).'], 422);
+        }
+
+        $caption   = mb_substr(trim((string) ($this->request->getPost('caption') ?? '')), 0, 255);
+        $sortOrder = $keyImgModel->nextSortOrder($studyUid);
+
+        $insertId = $keyImgModel->insert([
+            'study_instance_uid'  => $studyUid,
+            'uploaded_by_user_id' => (int) $user->id,
+            'stored_path'         => $storedPath,
+            'caption'             => $caption !== '' ? $caption : null,
+            'sort_order'          => $sortOrder,
+            'mime_type'           => $finalMime,
+            'file_size'           => $savedSize,
+            'created_at'          => date('Y-m-d H:i:s'),
+        ], true);
+
+        return $this->jsonWithCsrf([
+            'image' => [
+                'id'         => (int) $insertId,
+                'url'        => base_url('reports/key-images/' . (int) $insertId),
+                'caption'    => $caption,
+                'sort_order' => $sortOrder,
+                'file_size'  => $savedSize,
+            ],
+        ]);
+    }
+
+    /////////////////////////////////////////////////////////////////////////////
+    // Actualiza el pie de figura de una imagen clave.                         //
+    /////////////////////////////////////////////////////////////////////////////
+    public function updateKeyImageCaption(int $imageId): ResponseInterface
+    {
+        $user = auth()->user();
+        if ($user === null || ! $user->can('reports.review')) {
+            return $this->jsonWithCsrf(['error' => 'Sin permiso.'], 403);
+        }
+
+        $keyImgModel = model(ReportKeyImageModel::class);
+        $row         = $keyImgModel->find($imageId);
+        if ($row === null) {
+            return $this->jsonWithCsrf(['error' => 'Imagen no encontrada.'], 404);
+        }
+
+        $studyUid = (string) $row['study_instance_uid'];
+        $study    = model(StudyModel::class)->findByStudyUid($studyUid);
+        $report   = model(MedicalReportModel::class)->findByStudyUid($studyUid);
+        if (user_center_id($user) !== null && ! user_can_access_study($user, $study)) {
+            return $this->jsonWithCsrf(['error' => 'Sin permiso.'], 403);
+        }
+        if (! user_can_modify_report($user, $report, $study)) {
+            return $this->jsonWithCsrf(['error' => 'No puedes modificar un informe firmado por otro médico.'], 403);
+        }
+
+        $caption = mb_substr(trim((string) ($this->request->getPost('caption') ?? '')), 0, 255);
+        $keyImgModel->update($imageId, [
+            'caption' => $caption !== '' ? $caption : null,
+        ]);
+
+        return $this->jsonWithCsrf(['ok' => true, 'caption' => $caption]);
+    }
+
+    /////////////////////////////////////////////////////////////////////////////
+    // Reordena las imágenes clave de un estudio según lista de IDs.           //
+    /////////////////////////////////////////////////////////////////////////////
+    public function reorderKeyImages(string $studyUid): ResponseInterface
+    {
+        $user = auth()->user();
+        if ($user === null || ! $user->can('reports.review')) {
+            return $this->jsonWithCsrf(['error' => 'Sin permiso.'], 403);
+        }
+
+        $study  = model(StudyModel::class)->findByStudyUid($studyUid);
+        $report = model(MedicalReportModel::class)->findByStudyUid($studyUid);
+        if (user_center_id($user) !== null && ! user_can_access_study($user, $study)) {
+            return $this->jsonWithCsrf(['error' => 'Sin permiso.'], 403);
+        }
+        if (! user_can_modify_report($user, $report, $study)) {
+            return $this->jsonWithCsrf(['error' => 'No puedes modificar un informe firmado por otro médico.'], 403);
+        }
+
+        $orderRaw = (string) ($this->request->getPost('order') ?? '');
+        $ids      = array_values(array_filter(array_map('intval', explode(',', $orderRaw)), static fn (int $v): bool => $v > 0));
+        if ($ids === []) {
+            return $this->jsonWithCsrf(['error' => 'Orden inválido.'], 422);
+        }
+
+        $keyImgModel = model(ReportKeyImageModel::class);
+        $existing    = $keyImgModel->forStudy($studyUid);
+        $validIds    = array_map(static fn (array $r): int => (int) $r['id'], $existing);
+
+        $pos = 1;
+        foreach ($ids as $id) {
+            if (in_array($id, $validIds, true)) {
+                $keyImgModel->update($id, ['sort_order' => $pos]);
+                $pos++;
+            }
+        }
+
+        return $this->jsonWithCsrf(['ok' => true]);
+    }
+
+    /////////////////////////////////////////////////////////////////////////////
+    // Elimina una imagen clave (BD + archivo en disco + carpeta si vacía).    //
+    /////////////////////////////////////////////////////////////////////////////
+    public function deleteKeyImage(int $imageId): ResponseInterface
+    {
+        $user = auth()->user();
+        if ($user === null || ! $user->can('reports.review')) {
+            return $this->jsonWithCsrf(['error' => 'Sin permiso.'], 403);
+        }
+
+        $keyImgModel = model(ReportKeyImageModel::class);
+        $row         = $keyImgModel->find($imageId);
+        if ($row === null) {
+            return $this->jsonWithCsrf(['error' => 'Imagen no encontrada.'], 404);
+        }
+
+        $studyUid = (string) $row['study_instance_uid'];
+        $study    = model(StudyModel::class)->findByStudyUid($studyUid);
+        $report   = model(MedicalReportModel::class)->findByStudyUid($studyUid);
+        if (user_center_id($user) !== null && ! user_can_access_study($user, $study)) {
+            return $this->jsonWithCsrf(['error' => 'Sin permiso.'], 403);
+        }
+        if (! user_can_modify_report($user, $report, $study)) {
+            return $this->jsonWithCsrf(['error' => 'No puedes modificar un informe firmado por otro médico.'], 403);
+        }
+
+        $keyImgModel->deleteImageAndFile($row);
+
+        return $this->jsonWithCsrf(['ok' => true]);
+    }
+
+    /////////////////////////////////////////////////////////////////////////////
+    // Sirve una imagen clave de forma autenticada para las miniaturas del UI. //
+    /////////////////////////////////////////////////////////////////////////////
+    public function serveKeyImage(int $imageId): ResponseInterface
+    {
+        $user = auth()->user();
+        if ($user === null) {
+            return $this->response->setStatusCode(403);
+        }
+
+        $row = model(ReportKeyImageModel::class)->find($imageId);
+        if ($row === null) {
+            return $this->response->setStatusCode(404);
+        }
+
+        $study = model(StudyModel::class)->findByStudyUid((string) $row['study_instance_uid']);
+        if (! user_can_access_study($user, $study)) {
+            return $this->response->setStatusCode(403);
+        }
+
+        if (! $user->can('reports.review')) {
+            $report = model(MedicalReportModel::class)->findByStudyUid((string) $row['study_instance_uid']);
+            if ($report === null || ($report['status'] ?? '') !== 'reported') {
+                return $this->response->setStatusCode(403);
+            }
+        }
+
+        $absPath = ReportKeyImageModel::resolveAbsolutePath((string) ($row['stored_path'] ?? ''));
+        if ($absPath === null) {
+            return $this->response->setStatusCode(404);
+        }
+
+        $bytes = @file_get_contents($absPath);
+        if ($bytes === false) {
+            return $this->response->setStatusCode(404);
+        }
+
+        return $this->response
+            ->setHeader('Content-Type', (string) ($row['mime_type'] ?: 'image/jpeg'))
+            ->setHeader('X-Content-Type-Options', 'nosniff')
+            ->setHeader('Cache-Control', 'private, max-age=3600')
+            ->setBody($bytes);
+    }
+
+    /**
+     * Redimensiona y comprime una imagen clave a JPEG compacto (máx. 720×540 px) con PHP GD.
+     */
+    private function optimizeKeyImage(string $rawBytes, string $targetPath): ?int
+    {
+        if (! function_exists('imagecreatefromstring')) {
+            return null;
+        }
+
+        $src = @imagecreatefromstring($rawBytes);
+        if ($src === false) {
+            return null;
+        }
+
+        $origW = imagesx($src);
+        $origH = imagesy($src);
+        if ($origW <= 0 || $origH <= 0) {
+            imagedestroy($src);
+            return null;
+        }
+
+        $maxW  = 720;
+        $maxH  = 540;
+        $ratio = min(1.0, $maxW / $origW, $maxH / $origH);
+        $newW  = max(1, (int) round($origW * $ratio));
+        $newH  = max(1, (int) round($origH * $ratio));
+
+        $dst = imagecreatetruecolor($newW, $newH);
+        if ($dst === false) {
+            imagedestroy($src);
+            return null;
+        }
+
+        // Fondo oscuro neutro por si la captura PNG tiene transparencia
+        $bg = imagecolorallocate($dst, 15, 23, 42);
+        imagefill($dst, 0, 0, $bg);
+        imagecopyresampled($dst, $src, 0, 0, 0, 0, $newW, $newH, $origW, $origH);
+
+        $ok = @imagejpeg($dst, $targetPath, 84);
+        imagedestroy($dst);
+        imagedestroy($src);
+
+        if (! $ok || ! is_file($targetPath)) {
+            return null;
+        }
+
+        return (int) filesize($targetPath);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private function jsonWithCsrf(array $payload, int $status = 200): ResponseInterface
+    {
+        $hash                 = csrf_hash();
+        $payload['csrf_hash'] = $hash;
+
+        return $this->response
+            ->setStatusCode($status)
+            ->setHeader('X-CSRF-Hash', $hash)
+            ->setJSON($payload);
     }
 }

@@ -32,12 +32,13 @@ Consulta el plan y progreso en [ROADMAP.md](./ROADMAP.md).
 - **Ficha del caso (`/studies/case/<uid>`)**: resumen clínico, asignación de médico informante, prioridad (`Normal` / `Urgente`), motivo de consulta/antecedentes, **documentos clínicos** (informe oficial o borrador, PDFs DICOM encapsulados externos y adjuntos PDF/JPG/PNG) y tarjeta de **estudios previos del paciente** con vista rápida de informes anteriores y cita directa en antecedentes. Si el informe oficial ya está encapsulado en el DICOM por PACSLine (`Manufacturer = PACSLine`), se muestra consolidado como una sola fila (`PDF · DICOM`) sin duplicados, manteniendo visibles aparte los PDFs encapsulados externos (Horos u otros centros).
 
 ### 2. Informes médicos, dictado por voz y PDF (`/reports`)
-- **Worklist médico** con bandejas (`Mis asignados` / `Todos`), filtros por estado (`Pendiente`, `En revisión`, `Informado`), prioridad y acciones rápidas (editar borrador/informe, vista previa PDF, abrir OHIF y ficha del caso).
+- **Worklist médico** con bandejas (`Mis asignados` por defecto para médicos / `Todos`), filtros por estado (`Pendiente`, `En revisión`, `Informado`), prioridad y acciones rápidas (editar borrador/informe, vista previa PDF, abrir OHIF y ficha del caso).
 - **Editor unificado (Quill)** con plantillas personales por modalidad (`/templates`) y **dictado por voz offline** mediante servicio **Whisper local** (`docker/whisper`), sin enviar audio a APIs externas.
 - **Flujo de firma médica compatible con LOPDGDD**:
   - Separación entre **autoría/transcripción** (`created_by_user_id`, `updated_by_user_id`) y **firma médica** (`doctor_user_id`, permiso `reports.sign` exclusivo del rol `medico`).
   - Supervisores o transcriptores pueden redactar y guardar **borradores** (`in_review`), pero **solo el médico asignado** (o un usuario con rol `medico` si no hay asignación previa) puede **firmar y publicar**.
   - Un informe publicado queda bloqueado frente a ediciones de terceros; solo el médico firmante puede modificarlo.
+- **Imágenes clave en PDF (`report_key_images`)**: permite adjuntar hasta **3 capturas relevantes** mediante copiar/pegar (`Ctrl+V` / `⌘+V`), arrastrar/soltar o subida manual, con optimización automática con PHP GD, pies de figura opcionales, reordenación y almacenamiento organizado en `writable/uploads/key_images/AAAA/MM/<hash_estudio>/`. Se incrustan automáticamente en una fila compacta de 3 columnas en el informe PDF (y en su copia encapsulada DICOM), con limpieza automática al eliminar la imagen, el informe o el estudio.
 - **Generación de PDF (`ReportPdfService`) y encapsulado DICOM (`Encapsulated PDF Storage`)**:
   - Cabecera corporativa con logo **pacsline**, tarjeta de datos del estudio (`NOMBRE`, `ESTUDIO`, `REFERIDO`, `N°`, `FECHA`), código QR para acceso directo a imágenes DICOM, firma digitalizada del médico (solo en informes publicados), pie de página con numeración (`Página X de Y`) y marca de agua diagonal **BORRADOR** en informes no publicados.
   - Encapsulado automático opcional (`Pacs.attachReportPdf`) del PDF publicado como instancia DICOM (`Modality = DOC`, `Manufacturer = PACSLine`) en Orthanc, con reemplazo automático al republicar y eliminación automática de la instancia encapsulada al borrar el informe oficial (sin afectar PDFs externos).
@@ -47,13 +48,24 @@ Consulta el plan y progreso en [ROADMAP.md](./ROADMAP.md).
 - *Rate limiting* en la verificación del PIN y aislamiento estricto por `StudyInstanceUID` en `/dicom-web/` mediante `auth_request` en Nginx.
 - Descarga de informe oficial en PDF y acceso a imágenes en OHIF para el paciente o médico externo.
 
-### 4. Usuarios, perfiles, centros y auditoría (`/users`, `/profile`, `/centers`, `/settings`)
-- **Control de acceso (RBAC con Shield)**: grupos `admin` (Supervisor), `medico`, `usuario` y `observador`.
-- **Aislamiento por centro (`center_id`)**: los usuarios asociados a un centro remitente solo ven y gestionan estudios de su centro.
+### 4. Portal Público de Solicitudes Online / Segunda Opinión (`/request-report`, `/second-opinion`)
+- **Portal público (`/request-report`)**: flujo guiado con cambio de tema claro/oscuro, selección dinámica de modalidad y contraste (`RX` sin/con contraste, `TC`, `RM`, `PET-CT`, `MG`, `US`, `NM`, `DEXA`), consentimiento informado versionado y pago cifrado mediante **Stripe Checkout** (con *rate limiting* y verificación de webhook HMAC-SHA256 en `/api/webhooks/stripe`).
+- **Subida segura de imágenes y adjunto previo (`/request-report/s/<token>`)**: tras confirmar el pago, habilita un dropzone para subir `.zip` por fragmentos (hasta 2 GB con verificación de firma `DICM` en *streaming*, límites acumulados anti zip-bomb y bloqueo atómico anti-TOCTOU) o carpetas de CD/USB, más una tarjeta independiente para adjuntar un informe médico previo opcional (PDF/JPG/PNG validado por MIME real con `finfo`).
+- **Bandeja operativa (`/second-opinion`)**: métricas rápidas, filtros, detección automática de discrepancias entre modalidad contratada y detectada en Orthanc, asignación de radiólogo, reembolso en Stripe, reapertura/copia/reenvío del enlace de subida, eliminación de solicitudes impagadas y entrega del informe final mediante Magic Link.
+- **Tarifario público EUR (`/second-opinion/tariffs`)**: todas las modalidades radiológicas estándar precargadas, editables en precio, plazo y descripción, con interruptor individual para activar o desactivar en el portal.
+
+### 5. Liquidación mensual y tarifario (`/billing`, `/billing/tariffs`)
+- **Cuadro de liquidación (`/billing`)**: cálculo automático de estudios informados por mes o rango de fechas, centro remitente, médico informante, modalidad y prioridad, aplicando tarifas base y recargos por contraste o urgencia.
+- **Exportación a Excel (`.xlsx`)**: generación nativa en servidor (`XlsxWriter`) con resúmenes por médico/centro/modalidad, detalle completo y protección contra inyección de fórmulas.
+- **Aislamiento multi-centro**: cada rol (`Global`, `Admin de Centro` o `Médico`) consulta únicamente sus centros o informes autorizados.
+
+### 6. Usuarios, perfiles, centros y auditoría (`/users`, `/profile`, `/centers`, `/settings`)
+- **Control de acceso (RBAC con Shield)**: grupos `admin` (Supervisor), `admin_centro`, `medico`, `usuario` y `observador`.
+- **Aislamiento multi-centro (`user_centers`)**: los médicos pueden asignarse a **uno, varios o todos los centros** (Select2 múltiple), manteniendo aislamiento estricto en estudios, worklist, dashboard, liquidación, estudios previos y acceso OHIF.
 - **Perfil médico (`/profile`)**: nombre completo, especialidad, nº de colegiado y subida de **firma digital** (PNG/JPG) para informes PDF.
-- **Auditoría (`audit_logs`)**: registro de subidas, asignaciones, borradores, publicaciones/firmas, descargas de PDF, enlaces compartidos e intentos de acceso.
-- **Notificaciones por email (`NotificationService`)**: aviso al médico al asignarle un caso y al paciente con PDF adjunto al publicar el informe.
-- **Monitorización y mantenimiento (`/settings`, `/health`)**: estado de Orthanc/PostgreSQL/Whisper, alertas de disco y respaldo de base de datos.
+- **Auditoría (`audit_logs`)**: registro con etiquetas legibles en español de subidas, asignaciones, borradores, publicaciones/firmas, descargas de PDF, enlaces compartidos, pagos/reembolsos Stripe, cambios de tarifas e intentos de acceso.
+- **Notificaciones por email (`NotificationService`)**: plantilla corporativa limpia sobre fondo blanco con aviso legal de confidencialidad y **Protección de Datos (RGPD / LOPDGDD)**, avisos a médicos, pacientes y coordinación.
+- **Monitorización y mantenimiento (`/settings`, `/health`)**: estado de Orthanc/PostgreSQL/Whisper, configuración de Stripe y portal online, alertas de disco y respaldo de base de datos.
 
 ## Despliegue con Docker Compose
 

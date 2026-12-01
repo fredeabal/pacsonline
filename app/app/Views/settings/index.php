@@ -48,6 +48,16 @@
     </button>
   </li>
   <li class="nav-item flex-shrink-0" role="presentation">
+    <button class="nav-link text-nowrap <?= $currentTab === 'second_opinion' ? 'active' : '' ?>"
+            id="tab-so-btn"
+            data-bs-toggle="tab"
+            data-bs-target="#tab-second-opinion"
+            type="button"
+            role="tab">
+      <i class="ti ti-stethoscope me-1"></i> Solicitudes Online
+    </button>
+  </li>
+  <li class="nav-item flex-shrink-0" role="presentation">
     <button class="nav-link text-nowrap <?= $currentTab === 'audit' ? 'active' : '' ?>"
             id="tab-audit-btn"
             data-bs-toggle="tab"
@@ -78,6 +88,9 @@
   </div>
   <div class="tab-pane fade <?= $currentTab === 'ai' ? 'show active' : '' ?>" id="tab-ai" role="tabpanel">
     <?= view('settings/_ai', get_defined_vars()) ?>
+  </div>
+  <div class="tab-pane fade <?= $currentTab === 'second_opinion' ? 'show active' : '' ?>" id="tab-second-opinion" role="tabpanel">
+    <?= view('settings/_second_opinion', get_defined_vars()) ?>
   </div>
   <div class="tab-pane fade <?= $currentTab === 'audit' ? 'show active' : '' ?>" id="tab-audit" role="tabpanel">
     <?= view('settings/_audit', get_defined_vars()) ?>

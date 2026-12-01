@@ -28,7 +28,11 @@ class AuthGroups extends ShieldAuthGroups
     public array $groups = [
         'admin' => [
             'title'       => 'Supervisor',
-            'description' => 'Control total: configuración, usuarios, informes médicos, plantillas, edición DICOM, reenvío y eliminación.',
+            'description' => 'Control total: configuración, usuarios, informes médicos, plantillas, liquidaciones, tarifas, edición DICOM, reenvío y eliminación.',
+        ],
+        'admin_centro' => [
+            'title'       => 'Admin de Centro',
+            'description' => 'Gestiona la operación y la liquidación mensual de su centro asignado, incluyendo estudios, asignaciones y reportes de todos sus médicos.',
         ],
         'medico' => [
             'title'       => 'Médico',
@@ -60,6 +64,12 @@ class AuthGroups extends ShieldAuthGroups
         'users.manage'        => 'Puede gestionar usuarios y roles',
         'audit.view'          => 'Puede consultar registros de auditoría',
         'settings.manage'     => 'Puede configurar parámetros del sistema',
+        'billing.view_own'    => 'Puede consultar y exportar su propia liquidación mensual',
+        'billing.view_center' => 'Puede consultar y exportar la liquidación mensual de su centro',
+        'billing.view_all'      => 'Puede consultar y exportar la liquidación global de todos los centros y médicos',
+        'billing.manage'        => 'Puede configurar tarifas y parámetros de liquidación',
+        'second_opinion.view'   => 'Puede consultar la bandeja de solicitudes online de informes',
+        'second_opinion.manage' => 'Puede gestionar solicitudes online, tarifas EUR y entregas',
     ];
 
     public array $matrix = [
@@ -70,6 +80,19 @@ class AuthGroups extends ShieldAuthGroups
             'users.*',
             'audit.*',
             'settings.*',
+            'billing.*',
+            'second_opinion.*',
+        ],
+        'admin_centro' => [
+            'studies.view',
+            'studies.view_all',
+            'studies.upload',
+            'studies.assign',
+            'studies.send',
+            'studies.share',
+            'studies.attachments',
+            'reports.view_own',
+            'billing.view_center',
         ],
         'medico' => [
             'studies.view',
@@ -79,6 +102,7 @@ class AuthGroups extends ShieldAuthGroups
             'reports.review',
             'reports.sign',
             'reports.view_own',
+            'billing.view_own',
         ],
         'usuario' => [
             'studies.view',

@@ -36,9 +36,9 @@ class StudyController extends BaseController
         $patientLinkModel = model(PatientAccessLinkModel::class);
         $reportModel      = model(MedicalReportModel::class);
 
-        $user           = auth()->user();
-        $scopedCenterId = user_center_id($user);
-        $canViewAll     = $scopedCenterId === null && ($user?->can('studies.view_all') ?? false);
+        $user            = auth()->user();
+        $scopedCenterIds = user_center_ids($user);
+        $canViewAll      = $scopedCenterIds === null && ($user?->can('studies.view_all') ?? false);
         $canReview      = $user?->can('reports.review') ?? false;
         $userId         = (int) auth()->id();
 
@@ -165,9 +165,9 @@ class StudyController extends BaseController
                 $ownedRows    = [];
                 $hasNext      = false;
             } else {
-                $applyLocalFilters = static function (StudyModel $model) use ($scopedCenterId, $userId, $scope, $modalityFilter, $dateFrom, $dateTo, $search, $statusUidsFilter, $excludeStatusUids): StudyModel {
-                    if ($scopedCenterId !== null) {
-                        $model->where('center_id', $scopedCenterId);
+                $applyLocalFilters = static function (StudyModel $model) use ($scopedCenterIds, $userId, $scope, $modalityFilter, $dateFrom, $dateTo, $search, $statusUidsFilter, $excludeStatusUids): StudyModel {
+                    if ($scopedCenterIds !== null) {
+                        $model->whereIn('center_id', $scopedCenterIds);
                     } else {
                         $model->where('owner_user_id', $userId);
                     }
@@ -201,12 +201,12 @@ class StudyController extends BaseController
                     return $model;
                 };
 
-                if ($scopedCenterId !== null) {
+                if ($scopedCenterIds !== null) {
                     $totalStudies = (int) $applyLocalFilters(model(StudyModel::class))->countAllResults();
                 }
 
                 $listQuery = $applyLocalFilters(model(StudyModel::class));
-                if ($scopedCenterId !== null) {
+                if ($scopedCenterIds !== null) {
                     $listQuery->orderBy('study_date', 'DESC')->orderBy('id', 'DESC');
                 } else {
                     $listQuery->orderBy('id', 'DESC');
@@ -314,18 +314,19 @@ class StudyController extends BaseController
             return redirect()->to('/studies')->with('error', 'Sin permiso para subir estudios.');
         }
 
-        $scopedCenterId = user_center_id();
-        $doctors        = $this->usersByGroups(['medico']);
-        $centerModel    = model(MedicalCenterModel::class);
-        $centers        = $scopedCenterId !== null
-            ? $centerModel->where('id', $scopedCenterId)->findAll()
+        $scopedCenterIds = user_center_ids();
+        $doctors         = $this->usersByGroups(['medico']);
+        $centerModel     = model(MedicalCenterModel::class);
+        $centers         = $scopedCenterIds !== null
+            ? $centerModel->whereIn('id', $scopedCenterIds)->orderBy('name', 'ASC')->findAll()
             : $centerModel->where('active', 1)->orderBy('name', 'ASC')->findAll();
+        $lockedCenterId  = ($scopedCenterIds !== null && count($scopedCenterIds) === 1) ? $scopedCenterIds[0] : null;
 
         return view('studies/upload', [
             'title'          => 'Subir Estudio | PACSLine',
             'doctors'        => $doctors,
             'centers'        => $centers,
-            'lockedCenterId' => $scopedCenterId,
+            'lockedCenterId' => $lockedCenterId,
         ]);
     }
 
@@ -366,9 +367,16 @@ class StudyController extends BaseController
             return redirect()->back()->with('error', 'Archivo no válido.');
         }
 
-        $post           = $this->validator->getValidated();
-        $scopedCenterId = user_center_id();
-        $centerId       = $scopedCenterId ?? (! empty($post['center_id']) ? (int) $post['center_id'] : null);
+        $post            = $this->validator->getValidated();
+        $scopedCenterIds = user_center_ids();
+        $postedCenterId  = ! empty($post['center_id']) ? (int) $post['center_id'] : null;
+        if ($scopedCenterIds !== null) {
+            $centerId = ($postedCenterId !== null && in_array($postedCenterId, $scopedCenterIds, true))
+                ? $postedCenterId
+                : $scopedCenterIds[0];
+        } else {
+            $centerId = $postedCenterId;
+        }
         $doctorId       = ! empty($post['assigned_doctor_id']) ? (int) $post['assigned_doctor_id'] : null;
         $priority    = $post['priority'] ?: 'normal';
         $createdNote = '';
@@ -543,9 +551,9 @@ class StudyController extends BaseController
             return redirect()->to('/login');
         }
 
-        $study          = model(StudyModel::class)->findByStudyUid($studyUid);
-        $scopedCenterId = user_center_id($user);
-        $canViewAll     = $scopedCenterId === null && $user->can('studies.view_all');
+        $study           = model(StudyModel::class)->findByStudyUid($studyUid);
+        $scopedCenterIds = user_center_ids($user);
+        $canViewAll      = $scopedCenterIds === null && $user->can('studies.view_all');
         $isOwner        = $study !== null && (int) $study['owner_user_id'] === (int) $user->id;
 
         if (! user_can_access_study($user, $study)) {
@@ -606,7 +614,7 @@ class StudyController extends BaseController
             $user->can('reports.review'),
             (int) $user->id,
             15,
-            $scopedCenterId
+            $scopedCenterIds
         );
 
         $accession   = trim((string) ($orthancStudyInfo['MainDicomTags']['AccessionNumber'] ?? ''));
@@ -637,7 +645,7 @@ class StudyController extends BaseController
             'report'             => $report,
             'isOwner'            => $isOwner,
             'canEditCaseContent' => $canAssign,
-            'centers'            => ($canAssign && $scopedCenterId === null)
+            'centers'            => ($canAssign && $scopedCenterIds === null)
                 ? model(\App\Models\MedicalCenterModel::class)->where('active', 1)->orderBy('name', 'ASC')->findAll()
                 : [],
             'sendableNodes'      => $canSend
@@ -1208,10 +1216,15 @@ class StudyController extends BaseController
             return redirect()->back()->with('error', 'Archivo no disponible.');
         }
 
+        $allowedInlineMimes = ['application/pdf', 'image/jpeg', 'image/png'];
+        $rawMime            = strtolower(trim((string) ($att['mime_type'] ?? '')));
+        $isSafeInline       = in_array($rawMime, $allowedInlineMimes, true);
+        $safeFilename       = preg_replace('/["\r\n\\\\\x00-\x1F\x7F]/', '_', basename((string) $att['original_name'])) ?: 'adjunto';
+
         return $this->response
-            ->setHeader('Content-Type', $att['mime_type'] ?: 'application/octet-stream')
+            ->setHeader('Content-Type', $isSafeInline ? $rawMime : 'application/octet-stream')
             ->setHeader('X-Content-Type-Options', 'nosniff')
-            ->setHeader('Content-Disposition', 'inline; filename="' . basename($att['original_name']) . '"')
+            ->setHeader('Content-Disposition', ($isSafeInline ? 'inline' : 'attachment') . '; filename="' . $safeFilename . '"')
             ->setBody((string) file_get_contents($path));
     }
 
@@ -1409,6 +1422,7 @@ class StudyController extends BaseController
         }
         $attModel->where('study_instance_uid', $studyUid)->delete();
 
+        model(\App\Models\ReportKeyImageModel::class)->deleteAllForStudy($studyUid);
         model(MedicalReportModel::class)->where('study_instance_uid', $studyUid)->delete();
         model(PatientAccessLinkModel::class)->where('study_instance_uid', $studyUid)->delete();
         $studyModel->where('study_instance_uid', $studyUid)->delete();

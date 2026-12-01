@@ -57,17 +57,18 @@ class DashboardController extends BaseController
      */
     private function collectDashboardData(): array
     {
-        $user           = auth()->user();
-        $scopedCenterId = user_center_id($user);
-        $isSupervisor   = $scopedCenterId === null && ($user?->can('users.manage') ?? false);
-        $isMedico       = ($user?->can('reports.review') ?? false) && ! $isSupervisor;
-        $isUsuario      = ! $isSupervisor && ! $isMedico && ($user?->can('studies.share') ?? false);
-        $roleMode       = $isSupervisor ? 'admin' : ($isMedico ? 'medico' : ($isUsuario ? 'usuario' : 'observador'));
+        $user            = auth()->user();
+        $scopedCenterIds = user_center_ids($user);
+        $isSupervisor    = $scopedCenterIds === null && ($user?->can('users.manage') ?? false);
+        $isMedico        = ($user?->can('reports.review') ?? false) && ! $isSupervisor;
+        $isUsuario       = ! $isSupervisor && ! $isMedico && ($user?->can('studies.share') ?? false);
+        $roleMode        = $isSupervisor ? 'admin' : ($isMedico ? 'medico' : ($isUsuario ? 'usuario' : 'observador'));
 
         $scopedCenterName = null;
-        if ($scopedCenterId !== null) {
-            $centerRow        = model(\App\Models\MedicalCenterModel::class)->find($scopedCenterId);
-            $scopedCenterName = is_array($centerRow) ? (string) ($centerRow['name'] ?? '') : null;
+        if ($scopedCenterIds !== null) {
+            $centerRows       = model(\App\Models\MedicalCenterModel::class)->whereIn('id', $scopedCenterIds)->orderBy('name', 'ASC')->findAll();
+            $centerNames      = array_values(array_filter(array_map(static fn (array $r): string => (string) ($r['name'] ?? ''), $centerRows)));
+            $scopedCenterName = $centerNames !== [] ? implode(' · ', $centerNames) : null;
         }
 
         $orthanc     = new OrthancClient();
@@ -95,16 +96,16 @@ class DashboardController extends BaseController
             }
         }
 
-        if ($scopedCenterId !== null) {
-            $totalStudies  = (int) $studyModel->where('center_id', $scopedCenterId)->countAllResults();
+        if ($scopedCenterIds !== null) {
+            $totalStudies  = (int) $studyModel->whereIn('center_id', $scopedCenterIds)->countAllResults();
             $reportedCount = (int) $studyModel->builder()
                 ->join('medical_reports', "medical_reports.study_instance_uid = studies.study_instance_uid AND medical_reports.status = 'reported'", 'inner')
-                ->where('studies.center_id', $scopedCenterId)
+                ->whereIn('studies.center_id', $scopedCenterIds)
                 ->countAllResults();
             $pendingCount = max(0, $totalStudies - $reportedCount);
             $urgentCount  = (int) $studyModel->builder()
                 ->join('medical_reports', "medical_reports.study_instance_uid = studies.study_instance_uid AND medical_reports.status = 'reported'", 'left')
-                ->where('studies.center_id', $scopedCenterId)
+                ->whereIn('studies.center_id', $scopedCenterIds)
                 ->where('studies.priority', 'urgent')
                 ->where('medical_reports.id IS NULL', null, false)
                 ->countAllResults();
@@ -127,16 +128,16 @@ class DashboardController extends BaseController
                 ->join('medical_reports', "medical_reports.study_instance_uid = studies.study_instance_uid AND medical_reports.status = 'reported'", 'left')
                 ->where('studies.assigned_doctor_id', (int) $user->id)
                 ->where('medical_reports.id IS NULL', null, false);
-            if ($scopedCenterId !== null) {
-                $assignedBuilder->where('studies.center_id', $scopedCenterId);
+            if ($scopedCenterIds !== null) {
+                $assignedBuilder->whereIn('studies.center_id', $scopedCenterIds);
             }
             $assignedToMeCount = (int) $assignedBuilder->countAllResults();
 
             $draftBuilder = $reportModel->builder()
                 ->whereIn('medical_reports.status', ['in_review', 'draft']);
-            if ($scopedCenterId !== null) {
+            if ($scopedCenterIds !== null) {
                 $draftBuilder->join('studies', 'studies.study_instance_uid = medical_reports.study_instance_uid', 'inner')
-                    ->where('studies.center_id', $scopedCenterId);
+                    ->whereIn('studies.center_id', $scopedCenterIds);
             }
             $draftCount = (int) $draftBuilder->countAllResults();
 
@@ -144,9 +145,9 @@ class DashboardController extends BaseController
             $todayBuilder = $reportModel->builder()
                 ->where('medical_reports.status', 'reported')
                 ->where('medical_reports.reported_at >=', $todayStart);
-            if ($scopedCenterId !== null) {
+            if ($scopedCenterIds !== null) {
                 $todayBuilder->join('studies', 'studies.study_instance_uid = medical_reports.study_instance_uid', 'inner')
-                    ->where('studies.center_id', $scopedCenterId);
+                    ->whereIn('studies.center_id', $scopedCenterIds);
             }
             $reportedTodayCount = (int) $todayBuilder->countAllResults();
         }

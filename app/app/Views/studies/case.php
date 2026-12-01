@@ -40,7 +40,7 @@
         </a>
       <?php endif; ?>
       <a href="<?= ohif_url($studyUid) ?>" target="_blank" class="btn btn-sm btn-primary d-inline-flex align-items-center gap-1">
-        <i class="ti ti-eye"></i> Abrir en OHIF
+        <i class="ti ti-eye"></i> Ver DICOM
       </a>
       <a href="<?= $backUrl ?>" class="btn btn-sm btn-outline-primary d-inline-flex align-items-center gap-1">
         <i class="ti ti-arrow-left"></i> <span class="d-none d-md-inline">Volver</span>
@@ -180,7 +180,7 @@
         <?= csrf_field() ?>
         <div class="mb-3">
           <label for="clinical_notes" class="form-label fw-semibold">Síntomas, motivo de segunda opinión o antecedentes relevantes</label>
-          <textarea class="form-control" id="clinical_notes" name="clinical_notes" rows="3" placeholder="Describe tus síntomas, tratamientos previos o dudas concretas para el especialista..."><?= esc(old('clinical_notes', $study['clinical_notes'] ?? '')) ?></textarea>
+          <textarea class="form-control" id="clinical_notes" name="clinical_notes" rows="3" style="overflow-y: hidden; resize: none; min-height: 84px;" placeholder="Describe tus síntomas, tratamientos previos o dudas concretas para el especialista..."><?= esc(old('clinical_notes', $study['clinical_notes'] ?? '')) ?></textarea>
         </div>
         <div class="d-flex justify-content-center">
           <button type="submit" class="btn btn-sm btn-primary">
@@ -774,6 +774,16 @@
         if (sendNodeBtnText) sendNodeBtnText.textContent = 'Enviar a nodo';
       }
     });
+  }
+  const clinicalNotesEl = document.getElementById('clinical_notes');
+  if (clinicalNotesEl) {
+    const autoResizeClinicalNotes = () => {
+      clinicalNotesEl.style.height = 'auto';
+      clinicalNotesEl.style.height = clinicalNotesEl.scrollHeight + 'px';
+    };
+    autoResizeClinicalNotes();
+    clinicalNotesEl.addEventListener('input', autoResizeClinicalNotes);
+    window.addEventListener('resize', autoResizeClinicalNotes);
   }
 </script>
 <?= $this->endSection() ?>

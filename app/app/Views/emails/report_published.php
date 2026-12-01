@@ -1,20 +1,12 @@
-<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="UTF-8">
-</head>
-<body style="font-family: Arial, sans-serif; color: #1e293b; background: #f8fafc; padding: 24px;">
-  <div style="max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 12px; padding: 28px; border: 1px solid #e2e8f0;">
-    <h2 style="color: #5d87ff; margin-top: 0;">PACSLine — Informe Disponible</h2>
-    <p>Hola <strong><?= esc($patientName) ?></strong>,</p>
-    <p>Tu informe médico para el estudio <strong><?= esc($studyDescription) ?></strong> ha sido publicado el <?= esc($reportedAt) ?>.</p>
-    <p>Ya puedes acceder al portal para visualizar tus imágenes médicas y descargar tu informe en PDF:</p>
-    <p style="margin: 24px 0;">
-      <a href="<?= esc($portalUrl, 'attr') ?>" style="background: #5d87ff; color: #ffffff; text-decoration: none; padding: 12px 20px; border-radius: 6px; font-weight: bold;">
-        Acceder a Mis Estudios
-      </a>
-    </p>
-    <p style="font-size: 12px; color: #64748b; margin-bottom: 0;">Mensaje automático de PACSLine.</p>
-  </div>
-</body>
-</html>
+<?php ob_start(); ?>
+<h2 style="color: #5d87ff; margin: 0 0 14px 0; font-size: 20px;">Informe Médico Disponible</h2>
+<p style="margin: 0 0 12px 0; color: #1e293b;">Hola <strong><?= esc($patientName) ?></strong>,</p>
+<p style="margin: 0 0 12px 0; color: #1e293b;">Tu informe médico para el estudio <strong><?= esc($studyDescription) ?></strong> ha sido publicado el <?= esc($reportedAt) ?>.</p>
+<p style="margin: 0 0 16px 0; color: #1e293b;">Ya puedes acceder al portal para visualizar tus imágenes médicas y descargar tu informe en PDF:</p>
+<p style="margin: 24px 0 8px 0; text-align: center;">
+  <a href="<?= esc($portalUrl, 'attr') ?>" style="display: inline-block; background-color: #5d87ff; color: #ffffff; text-decoration: none; padding: 12px 22px; border-radius: 6px; font-weight: bold;">
+    Acceder a Mis Estudios
+  </a>
+</p>
+<?php $content = ob_get_clean(); ?>
+<?= view('emails/_layout', ['logoCid' => $logoCid ?? '', 'content' => $content]) ?>

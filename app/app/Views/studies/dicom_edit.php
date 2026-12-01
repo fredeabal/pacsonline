@@ -65,7 +65,7 @@
         <div class="col-12 col-lg-6">
           <div class="border rounded p-3 h-100">
             <h6 class="text-uppercase text-muted fw-semibold mb-3" style="font-size: 0.75rem; letter-spacing: 0.05em;">
-              <i class="ti ti-file-description me-1"></i> Datos del estudio
+              <i class="ti ti-file-description me-1"></i>Datos del estudio
             </h6>
             <div class="mb-3">
               <label for="dicom_study_description" class="form-label fw-semibold">Descripción del estudio</label>

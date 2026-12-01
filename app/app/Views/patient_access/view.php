@@ -116,7 +116,7 @@
                 </span>
                 <div>
                   <h5 class="fw-semibold mb-0">Imágenes Médicas</h5>
-                  <small class="text-muted">Visor diagnóstico OHIF</small>
+                  <small class="text-muted">Visor diagnóstico DICOM</small>
                 </div>
               </div>
               <p class="text-muted fs-3 mb-4 flex-grow-1">

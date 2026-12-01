@@ -96,12 +96,12 @@ $priorsCount = count($priors);
                     <?php endif; ?>
                     <li>
                       <a class="dropdown-item d-flex align-items-center gap-2" href="<?= $compareUrl ?>" target="_blank">
-                        <i class="ti ti-layout-columns fs-5"></i> Comparar en OHIF
+                        <i class="ti ti-layout-columns fs-5"></i> Comparar DICOM
                       </a>
                     </li>
                     <li>
                       <a class="dropdown-item d-flex align-items-center gap-2" href="<?= $singleOhifUrl ?>" target="_blank">
-                        <i class="ti ti-eye fs-5"></i> Abrir solo en OHIF
+                        <i class="ti ti-eye fs-5"></i> Ver solo DICOM
                       </a>
                     </li>
                     <li>
@@ -172,12 +172,12 @@ $priorsCount = count($priors);
                   <?php endif; ?>
                   <li>
                     <a class="dropdown-item d-flex align-items-center gap-2" href="<?= $compareUrl ?>" target="_blank">
-                      <i class="ti ti-layout-columns fs-5"></i> Comparar en OHIF
+                      <i class="ti ti-layout-columns fs-5"></i> Comparar DICOM
                     </a>
                   </li>
                   <li>
                     <a class="dropdown-item d-flex align-items-center gap-2" href="<?= $singleOhifUrl ?>" target="_blank">
-                      <i class="ti ti-eye fs-5"></i> Abrir solo en OHIF
+                      <i class="ti ti-eye fs-5"></i> Ver solo DICOM
                     </a>
                   </li>
                   <li>

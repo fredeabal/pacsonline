@@ -7,7 +7,9 @@ namespace App\Controllers;
 use App\Libraries\AiAssistantService;
 use App\Libraries\NotificationService;
 use App\Libraries\OrthancClient;
+use App\Libraries\StripeService;
 use App\Models\AuditLogModel;
+use App\Models\MedicalCenterModel;
 use CodeIgniter\HTTP\RedirectResponse;
 use CodeIgniter\HTTP\ResponseInterface;
 
@@ -28,7 +30,7 @@ class SettingController extends BaseController
         $settings   = service('settings');
         $orthanc    = new OrthancClient();
         $currentTab = (string) ($this->request->getGet('tab') ?? 'pacs');
-        if (! in_array($currentTab, ['pacs', 'smtp', 'ai', 'audit', 'maintenance'], true)) {
+        if (! in_array($currentTab, ['pacs', 'smtp', 'ai', 'second_opinion', 'audit', 'maintenance'], true)) {
             $currentTab = 'pacs';
         }
 
@@ -73,6 +75,18 @@ class SettingController extends BaseController
                 'crypto'    => (string) ($settings->get('Smtp.crypto') ?? 'tls'),
                 'fromEmail' => (string) ($settings->get('Smtp.fromEmail') ?? ''),
                 'fromName'  => (string) ($settings->get('Smtp.fromName') ?? 'PACSLine'),
+            ],
+            'centers'       => model(MedicalCenterModel::class)->where('active', 1)->orderBy('name', 'ASC')->findAll(),
+            'secondOpinion' => [
+                'enabled'              => (bool) $settings->get('SecondOpinion.enabled'),
+                'stripeMode'           => (string) ($settings->get('SecondOpinion.stripeMode') ?? 'test'),
+                'stripePublishableKey' => (string) ($settings->get('SecondOpinion.stripePublishableKey') ?? ''),
+                'hasSecretKey'         => ! empty($settings->get('SecondOpinion.stripeSecretKey')),
+                'hasWebhookSecret'     => ! empty($settings->get('SecondOpinion.stripeWebhookSecret')),
+                'defaultCenterId'      => (int) ($settings->get('SecondOpinion.defaultCenterId') ?? 0),
+                'notifyEmail'          => (string) ($settings->get('SecondOpinion.notifyEmail') ?? ''),
+                'consentVersion'       => (string) ($settings->get('SecondOpinion.consentVersion') ?? 'v1.0'),
+                'consentText'          => (string) ($settings->get('SecondOpinion.consentText') ?? 'Autorizo el tratamiento confidencial de mis datos clínicos e imágenes médicas DICOM con el único fin de emitir un informe radiológico por un médico especialista. Comprendo que este servicio complementa y no sustituye la atención médica presencial de urgencia.'),
             ],
         ]);
     }
@@ -465,5 +479,75 @@ class SettingController extends BaseController
         return $bytes >= 1048576
             ? number_format($bytes / 1048576, 2) . ' MB'
             : number_format($bytes / 1024, 1) . ' KB';
+    }
+
+    /////////////////////////////////////////////////////////////////////////////
+    // Guarda configuración del portal de Segunda Opinión y credenciales Stripe.
+    /////////////////////////////////////////////////////////////////////////////
+    public function saveSecondOpinion(): RedirectResponse
+    {
+        if (! auth()->user()?->can('settings.manage')) {
+            return redirect()->to('/')->with('error', 'Sin permiso.');
+        }
+
+        $rules = [
+            'stripe_mode'            => 'required|in_list[test,live]',
+            'stripe_publishable_key' => 'permit_empty|max_length[255]',
+            'stripe_secret_key'      => 'permit_empty|max_length[255]',
+            'stripe_webhook_secret'  => 'permit_empty|max_length[255]',
+            'default_center_id'      => 'permit_empty|integer',
+            'notify_email'           => 'permit_empty|valid_email|max_length[180]',
+            'consent_version'        => 'required|max_length[32]',
+            'consent_text'           => 'required|max_length[4000]',
+        ];
+
+        if (! $this->validateData($this->request->getPost(), $rules)) {
+            return redirect()->to('/settings?tab=second_opinion')->with('errors', $this->validator->getErrors());
+        }
+
+        $data     = $this->validator->getValidated();
+        $settings = service('settings');
+        $enabled  = (bool) $this->request->getPost('enabled');
+
+        $settings->set('SecondOpinion.enabled', $enabled);
+        $settings->set('SecondOpinion.stripeMode', $data['stripe_mode']);
+        $settings->set('SecondOpinion.stripePublishableKey', trim((string) ($data['stripe_publishable_key'] ?? '')));
+        if (! empty($data['stripe_secret_key'])) {
+            $settings->set('SecondOpinion.stripeSecretKey', trim((string) $data['stripe_secret_key']));
+        }
+        if (! empty($data['stripe_webhook_secret'])) {
+            $settings->set('SecondOpinion.stripeWebhookSecret', trim((string) $data['stripe_webhook_secret']));
+        }
+        $settings->set('SecondOpinion.defaultCenterId', ! empty($data['default_center_id']) ? (int) $data['default_center_id'] : 0);
+        $settings->set('SecondOpinion.notifyEmail', trim((string) ($data['notify_email'] ?? '')));
+        $settings->set('SecondOpinion.consentVersion', trim((string) $data['consent_version']));
+        $settings->set('SecondOpinion.consentText', trim((string) $data['consent_text']));
+
+        AuditLogModel::record(
+            'settings.second_opinion_updated',
+            null,
+            null,
+            'Portal de Segunda Opinión actualizado (activo: ' . ($enabled ? 'sí' : 'no') . ', modo Stripe: ' . $data['stripe_mode'] . ')',
+            $this->request
+        );
+
+        return redirect()->to('/settings?tab=second_opinion')->with('message', 'Configuración del Portal de Solicitudes y Stripe guardada.');
+    }
+
+    /////////////////////////////////////////////////////////////////////////////
+    // Prueba la conectividad con Stripe usando la Secret Key guardada.        //
+    /////////////////////////////////////////////////////////////////////////////
+    public function testStripe(): RedirectResponse
+    {
+        if (! auth()->user()?->can('settings.manage')) {
+            return redirect()->to('/')->with('error', 'Sin permiso.');
+        }
+
+        $result = (new StripeService())->testConnection();
+        if ($result['ok']) {
+            return redirect()->to('/settings?tab=second_opinion')->with('message', $result['message']);
+        }
+
+        return redirect()->to('/settings?tab=second_opinion')->with('error', $result['message']);
     }
 }

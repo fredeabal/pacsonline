@@ -394,31 +394,61 @@ if (! function_exists('merge_local_study_metadata')) {
     }
 }
 
-if (! function_exists('user_center_id')) {
+if (! function_exists('user_center_ids')) {
     /**
-     * Devuelve el ID del centro asignado al usuario si está restringido a una sola clínica,
-     * o null si tiene acceso a todos los centros.
+     * Devuelve la lista de IDs de centros asignados al usuario si está restringido
+     * a uno o varios centros, o null si tiene acceso a todos los centros.
+     *
+     * @return list<int>|null
      */
-    function user_center_id(?\CodeIgniter\Shield\Entities\User $user = null): ?int
+    function user_center_ids(?\CodeIgniter\Shield\Entities\User $user = null): ?array
     {
         $target = $user ?? auth()->user();
         if ($target === null) {
             return null;
         }
 
-        $raw = $target->center_id ?? null;
-        if ($raw === null || $raw === '' || (int) $raw <= 0) {
+        $uid = (int) ($target->id ?? 0);
+        $ids = [];
+        if ($uid > 0) {
+            try {
+                $ids = model(\App\Models\UserCenterModel::class)->getCenterIdsForUser($uid);
+            } catch (\Throwable) {
+                $ids = [];
+            }
+        }
+
+        if ($ids === []) {
+            $raw = $target->center_id ?? null;
+            if ($raw !== null && $raw !== '' && (int) $raw > 0) {
+                $ids = [(int) $raw];
+            }
+        }
+
+        return $ids !== [] ? array_values(array_unique($ids)) : null;
+    }
+}
+
+if (! function_exists('user_center_id')) {
+    /**
+     * Devuelve el primer ID de centro asignado al usuario (compatibilidad)
+     * o null si tiene acceso a todos los centros.
+     */
+    function user_center_id(?\CodeIgniter\Shield\Entities\User $user = null): ?int
+    {
+        $ids = user_center_ids($user);
+        if ($ids === null || $ids === []) {
             return null;
         }
 
-        return (int) $raw;
+        return $ids[0];
     }
 }
 
 if (! function_exists('user_can_access_study')) {
     /**
      * Evalúa si un usuario autenticado tiene permiso para acceder a un estudio concreto,
-     * respetando tanto el aislamiento por centro (`users.center_id`) como la propiedad del estudio.
+     * respetando tanto el aislamiento por centro(s) como la propiedad del estudio.
      *
      * @param array<string, mixed>|null $studyRecord
      */
@@ -428,9 +458,9 @@ if (! function_exists('user_can_access_study')) {
             return false;
         }
 
-        $scopedCenterId = user_center_id($user);
-        if ($scopedCenterId !== null) {
-            return $studyRecord !== null && (int) ($studyRecord['center_id'] ?? 0) === $scopedCenterId;
+        $scopedCenterIds = user_center_ids($user);
+        if ($scopedCenterIds !== null) {
+            return $studyRecord !== null && in_array((int) ($studyRecord['center_id'] ?? 0), $scopedCenterIds, true);
         }
 
         if ($user->can('studies.view_all')) {

@@ -6,6 +6,7 @@ namespace App\Controllers;
 
 use App\Models\AuditLogModel;
 use App\Models\MedicalCenterModel;
+use App\Models\UserCenterModel;
 use CodeIgniter\HTTP\RedirectResponse;
 use CodeIgniter\Shield\Entities\User;
 
@@ -28,11 +29,14 @@ class UserController extends BaseController
         foreach (model(MedicalCenterModel::class)->orderBy('name', 'ASC')->findAll() as $center) {
             $centersById[(int) $center['id']] = (string) $center['name'];
         }
+        $userIds        = array_map(static fn ($u): int => (int) $u->id, $users);
+        $userCentersMap = model(UserCenterModel::class)->mapCenterIdsByUsers($userIds);
 
         return view('users/index', [
-            'title'       => 'Usuarios y Roles | PACSLine',
-            'users'       => $users,
-            'centersById' => $centersById,
+            'title'          => 'Usuarios y Roles | PACSLine',
+            'users'          => $users,
+            'centersById'    => $centersById,
+            'userCentersMap' => $userCentersMap,
         ]);
     }
 
@@ -85,7 +89,7 @@ class UserController extends BaseController
             ],
             'role' => [
                 'label' => 'Rol',
-                'rules' => 'required|in_list[admin,medico,usuario,observador]',
+                'rules' => 'required|in_list[admin,admin_centro,medico,usuario,observador]',
             ],
             'specialty' => [
                 'label' => 'Especialidad',
@@ -111,11 +115,12 @@ class UserController extends BaseController
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
-        $data     = $this->validator->getValidated();
-        $centerId = $data['role'] === 'admin' ? null : (! empty($data['center_id']) ? (int) $data['center_id'] : null);
-        if ($centerId !== null && model(MedicalCenterModel::class)->find($centerId) === null) {
-            return redirect()->back()->withInput()->with('error', 'El centro seleccionado no existe.');
+        $data = $this->validator->getValidated();
+        [$selectedCenterIds, $centerError] = $this->resolveSubmittedCenters((string) $data['role']);
+        if ($centerError !== null) {
+            return redirect()->back()->withInput()->with('error', $centerError);
         }
+        $centerId = $selectedCenterIds[0] ?? null;
 
         $users = auth()->getProvider();
 
@@ -131,12 +136,14 @@ class UserController extends BaseController
 
         $users->save($user);
 
-        $saved = $users->findById($users->getInsertID());
+        $savedId = (int) $users->getInsertID();
+        $saved   = $users->findById($savedId);
         if ($saved !== null) {
             if ($this->request->getPost('active')) {
                 $saved->activate();
             }
             $saved->addGroup($data['role']);
+            model(UserCenterModel::class)->syncUserCenters($savedId, $selectedCenterIds);
         }
 
         AuditLogModel::record('user.created', null, null, "Usuario {$data['email']} ({$data['role']})", $this->request);
@@ -158,12 +165,14 @@ class UserController extends BaseController
             return redirect()->to('/users')->with('error', 'Usuario no encontrado.');
         }
 
-        $centers = model(MedicalCenterModel::class)->orderBy('name', 'ASC')->findAll();
+        $centers       = model(MedicalCenterModel::class)->orderBy('name', 'ASC')->findAll();
+        $userCenterIds = user_center_ids($user) ?? [];
 
         return view('users/edit', [
-            'title'   => 'Editar Usuario | PACSLine',
-            'user'    => $user,
-            'centers' => $centers,
+            'title'         => 'Editar Usuario | PACSLine',
+            'user'          => $user,
+            'centers'       => $centers,
+            'userCenterIds' => $userCenterIds,
         ]);
     }
 
@@ -197,7 +206,7 @@ class UserController extends BaseController
             ],
             'role' => [
                 'label' => 'Rol',
-                'rules' => 'required|in_list[admin,medico,usuario,observador]',
+                'rules' => 'required|in_list[admin,admin_centro,medico,usuario,observador]',
             ],
             'specialty' => [
                 'label' => 'Especialidad',
@@ -232,11 +241,12 @@ class UserController extends BaseController
             return redirect()->back()->withInput()->with('errors', $this->validator->getErrors());
         }
 
-        $data     = $this->validator->getValidated();
-        $centerId = $data['role'] === 'admin' ? null : (! empty($data['center_id']) ? (int) $data['center_id'] : null);
-        if ($centerId !== null && model(MedicalCenterModel::class)->find($centerId) === null) {
-            return redirect()->back()->withInput()->with('error', 'El centro seleccionado no existe.');
+        $data = $this->validator->getValidated();
+        [$selectedCenterIds, $centerError] = $this->resolveSubmittedCenters((string) $data['role']);
+        if ($centerError !== null) {
+            return redirect()->back()->withInput()->with('error', $centerError);
         }
+        $centerId = $selectedCenterIds[0] ?? null;
 
         $user->username       = $data['username'];
         $user->email          = $data['email'];
@@ -252,6 +262,7 @@ class UserController extends BaseController
 
         $users->save($user);
         $user->syncGroups($data['role']);
+        model(UserCenterModel::class)->syncUserCenters($id, $selectedCenterIds);
 
         AuditLogModel::record('user.updated', null, null, "Usuario #{$id} ({$data['role']})", $this->request);
 
@@ -278,10 +289,51 @@ class UserController extends BaseController
         }
 
         $label = $user->email ?: $user->username;
+        model(UserCenterModel::class)->where('user_id', $id)->delete();
         $users->delete($id, true);
 
         AuditLogModel::record('user.deleted', null, null, "Usuario #{$id} ({$label})", $this->request);
 
         return redirect()->to('/users')->with('message', 'Usuario eliminado.');
+    }
+
+    /**
+     * Resuelve y valida los IDs de centros enviados según el rol.
+     *
+     * @return array{0: list<int>, 1: ?string}
+     */
+    private function resolveSubmittedCenters(string $role): array
+    {
+        if ($role === 'admin') {
+            return [[], null];
+        }
+
+        if ($role === 'medico') {
+            $rawIds = $this->request->getPost('center_ids');
+            if (! is_array($rawIds)) {
+                $single = (int) ($this->request->getPost('center_id') ?? 0);
+                $rawIds = $single > 0 ? [$single] : [];
+            }
+            $ids = array_values(array_unique(array_filter(array_map('intval', $rawIds), static fn (int $cid): bool => $cid > 0)));
+            if ($ids === []) {
+                return [[], null];
+            }
+            $validCount = model(MedicalCenterModel::class)->whereIn('id', $ids)->countAllResults();
+            if ($validCount !== count($ids)) {
+                return [[], 'Alguno de los centros seleccionados no existe.'];
+            }
+
+            return [$ids, null];
+        }
+
+        $singleId = (int) ($this->request->getPost('center_id') ?? 0);
+        if ($role === 'admin_centro' && $singleId <= 0) {
+            return [[], 'El rol Admin de Centro requiere asignar un centro médico.'];
+        }
+        if ($singleId > 0 && model(MedicalCenterModel::class)->find($singleId) === null) {
+            return [[], 'El centro seleccionado no existe.'];
+        }
+
+        return [$singleId > 0 ? [$singleId] : [], null];
     }
 }

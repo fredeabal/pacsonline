@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Libraries;
 
 use App\Models\PatientAccessLinkModel;
+use App\Models\ReportKeyImageModel;
 use chillerlan\QRCode\Output\QRGdImagePNG;
 use chillerlan\QRCode\QRCode;
 use chillerlan\QRCode\QROptions;
@@ -108,6 +109,33 @@ class ReportPdfService
             }
         }
 
+        $keyImages = [];
+        try {
+            $keyRows = array_slice(
+                model(ReportKeyImageModel::class)->forStudy($studyUid),
+                0,
+                ReportKeyImageModel::MAX_PER_STUDY
+            );
+            foreach ($keyRows as $kRow) {
+                $absPath = ReportKeyImageModel::resolveAbsolutePath((string) ($kRow['stored_path'] ?? ''));
+                if ($absPath === null) {
+                    continue;
+                }
+                $rawImg = @file_get_contents($absPath);
+                if ($rawImg === false || $rawImg === '') {
+                    continue;
+                }
+                $mime        = trim((string) ($kRow['mime_type'] ?? '')) ?: 'image/jpeg';
+                $keyImages[] = [
+                    'dataUri' => 'data:' . $mime . ';base64,' . base64_encode($rawImg),
+                    'caption' => trim((string) ($kRow['caption'] ?? '')),
+                ];
+            }
+        } catch (\Throwable) {
+            // Si la tabla aún no existe durante una actualización, continuar sin bloquear el PDF.
+            $keyImages = [];
+        }
+
         $html = view('reports/pdf', [
             'studyUid'            => $studyUid,
             'study'               => $study,
@@ -118,6 +146,7 @@ class ReportPdfService
             'qrDataUri'           => $qrDataUri,
             'signatureDataUri'    => $signatureDataUri,
             'pacslineLogoDataUri' => $pacslineLogoDataUri,
+            'keyImages'           => $keyImages,
         ]);
 
         $options = new Options();

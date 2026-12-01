@@ -2,6 +2,7 @@
 
 use App\Controllers\Api\IngestController;
 use App\Controllers\AuditController;
+use App\Controllers\BillingController;
 use App\Controllers\CenterController;
 use App\Controllers\DashboardController;
 use App\Controllers\DicomAuthController;
@@ -9,6 +10,8 @@ use App\Controllers\HealthController;
 use App\Controllers\PatientAccessController;
 use App\Controllers\ProfileController;
 use App\Controllers\ReportController;
+use App\Controllers\SecondOpinionController;
+use App\Controllers\SecondOpinionPublicController;
 use App\Controllers\SettingController;
 use App\Controllers\StudyController;
 use App\Controllers\TemplateController;
@@ -35,6 +38,15 @@ $routes->post('paciente/(:segment)/verify', [PatientAccessController::class, 've
 $routes->get('paciente/(:segment)/report', [PatientAccessController::class, 'reportPdf']);
 $routes->get('paciente/(:segment)/download', [PatientAccessController::class, 'downloadZip']);
 $routes->post('paciente/(:segment)/logout', [PatientAccessController::class, 'logout']);
+
+// Portal público de solicitud de informe radiológico (pago Stripe + subida CD/ZIP)
+$routes->get('request-report', [SecondOpinionPublicController::class, 'index']);
+$routes->post('request-report/checkout', [SecondOpinionPublicController::class, 'checkout']);
+$routes->get('request-report/s/(:segment)', [SecondOpinionPublicController::class, 'status']);
+$routes->post('request-report/s/(:segment)/pay', [SecondOpinionPublicController::class, 'retryPayment']);
+$routes->post('request-report/s/(:segment)/chunk', [SecondOpinionPublicController::class, 'uploadChunk']);
+$routes->post('request-report/s/(:segment)/finalize', [SecondOpinionPublicController::class, 'finalizeUpload']);
+$routes->post('api/webhooks/stripe', [SecondOpinionPublicController::class, 'webhook']);
 
 $routes->group('', ['filter' => 'session'], static function ($routes) {
     $routes->get('/', [DashboardController::class, 'index']);
@@ -80,6 +92,11 @@ $routes->group('', ['filter' => 'session'], static function ($routes) {
     $routes->post('reports/import-pdf/(:segment)', [ReportController::class, 'importPdf']);
     $routes->post('reports/preview/(:segment)', [ReportController::class, 'preview']);
     $routes->get('reports/pdf/(:segment)', [ReportController::class, 'pdf']);
+    $routes->post('reports/key-images/(:segment)/upload', [ReportController::class, 'uploadKeyImage']);
+    $routes->post('reports/key-images/(:num)/caption', [ReportController::class, 'updateKeyImageCaption']);
+    $routes->post('reports/key-images/(:segment)/reorder', [ReportController::class, 'reorderKeyImages']);
+    $routes->post('reports/key-images/(:num)/delete', [ReportController::class, 'deleteKeyImage']);
+    $routes->get('reports/key-images/(:num)', [ReportController::class, 'serveKeyImage']);
 
     // Plantillas personales por médico
     $routes->get('templates', [TemplateController::class, 'index']);
@@ -88,6 +105,29 @@ $routes->group('', ['filter' => 'session'], static function ($routes) {
     $routes->get('templates/edit/(:num)', [TemplateController::class, 'edit']);
     $routes->post('templates/update/(:num)', [TemplateController::class, 'update']);
     $routes->post('templates/delete/(:num)', [TemplateController::class, 'delete']);
+
+    // Liquidación / Facturación mensual y Tarifario
+    $routes->get('billing', [BillingController::class, 'index']);
+    $routes->get('billing/export/excel', [BillingController::class, 'exportExcel']);
+    $routes->get('billing/tariffs', [BillingController::class, 'tariffs']);
+    $routes->get('billing/tariffs/create', [BillingController::class, 'createTariff']);
+    $routes->post('billing/tariffs', [BillingController::class, 'storeTariff']);
+    $routes->get('billing/tariffs/edit/(:num)', [BillingController::class, 'editTariff']);
+    $routes->post('billing/tariffs/update/(:num)', [BillingController::class, 'updateTariff']);
+    $routes->post('billing/tariffs/delete/(:num)', [BillingController::class, 'deleteTariff']);
+
+    // Bandeja interna y tarifas del portal de Solicitudes Online
+    $routes->get('second-opinion', [SecondOpinionController::class, 'index']);
+    $routes->get('second-opinion/tariffs', [SecondOpinionController::class, 'tariffs']);
+    $routes->post('second-opinion/tariffs/(:num)', [SecondOpinionController::class, 'updateTariff']);
+    $routes->get('second-opinion/(:num)', [SecondOpinionController::class, 'show']);
+    $routes->post('second-opinion/(:num)/assign', [SecondOpinionController::class, 'assign']);
+    $routes->post('second-opinion/(:num)/reopen-upload', [SecondOpinionController::class, 'reopenUpload']);
+    $routes->post('second-opinion/(:num)/resend-upload-link', [SecondOpinionController::class, 'resendUploadLink']);
+    $routes->post('second-opinion/(:num)/deliver', [SecondOpinionController::class, 'deliver']);
+    $routes->post('second-opinion/(:num)/refund', [SecondOpinionController::class, 'refund']);
+    $routes->post('second-opinion/(:num)/notes', [SecondOpinionController::class, 'updateNotes']);
+    $routes->post('second-opinion/(:num)/delete', [SecondOpinionController::class, 'delete']);
 
     // Perfil de usuario y firma médica
     $routes->get('profile', [ProfileController::class, 'index']);
@@ -121,5 +161,7 @@ $routes->group('', ['filter' => 'session'], static function ($routes) {
     $routes->get('settings/ollama-models', [SettingController::class, 'ollamaModels']);
     $routes->get('settings/lmstudio-models', [SettingController::class, 'lmstudioModels']);
     $routes->post('settings/cloud-models', [SettingController::class, 'cloudModels']);
+    $routes->post('settings/second-opinion', [SettingController::class, 'saveSecondOpinion']);
+    $routes->post('settings/test-stripe', [SettingController::class, 'testStripe']);
     $routes->post('settings/clear-temp', [SettingController::class, 'clearTemp']);
 });

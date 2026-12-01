@@ -195,7 +195,6 @@ final class SpanishLocalizationTest extends CIUnitTestCase
         $reportErrors = session('errors');
         $this->assertIsArray($reportErrors);
         $this->assertSame('El campo Hallazgos es obligatorio.', $reportErrors['findings']);
-        $this->assertSame('El campo Conclusión es obligatorio.', $reportErrors['impression']);
         $this->assertSame('El campo Acción es obligatorio.', $reportErrors['action_type']);
         $this->assertStringNotContainsString('action_type', $reportErrors['action_type']);
 

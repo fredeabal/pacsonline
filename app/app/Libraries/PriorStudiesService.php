@@ -26,8 +26,14 @@ class PriorStudiesService
         bool $canReview,
         int $currentUserId,
         int $limit = 15,
-        ?int $scopedCenterId = null
+        int|array|null $scopedCenterId = null
     ): array {
+        $scopedCenterIds = is_array($scopedCenterId)
+            ? array_values(array_filter(array_map('intval', $scopedCenterId), static fn (int $id): bool => $id > 0))
+            : ($scopedCenterId !== null && $scopedCenterId > 0 ? [$scopedCenterId] : null);
+        if ($scopedCenterIds === []) {
+            $scopedCenterIds = null;
+        }
         $rawStudies = $orthanc->findStudiesByPatientId($patientId, $currentStudyUid, $limit);
         if ($rawStudies === []) {
             return [];
@@ -57,13 +63,13 @@ class PriorStudiesService
 
             $record = $recordsByUid[$uid] ?? null;
 
-            // Si el usuario está restringido a un centro, solo ve estudios previos de ese centro.
-            if ($scopedCenterId !== null && ($record === null || (int) ($record['center_id'] ?? 0) !== $scopedCenterId)) {
+            // Si el usuario está restringido a uno o varios centros, solo ve estudios previos de esos centros.
+            if ($scopedCenterIds !== null && ($record === null || ! in_array((int) ($record['center_id'] ?? 0), $scopedCenterIds, true))) {
                 continue;
             }
 
             // Si el usuario no tiene permiso global (p. ej. rol paciente), solo ve estudios propios.
-            if ($scopedCenterId === null && ! $canViewAll && ($record === null || (int) ($record['owner_user_id'] ?? 0) !== $currentUserId)) {
+            if ($scopedCenterIds === null && ! $canViewAll && ($record === null || (int) ($record['owner_user_id'] ?? 0) !== $currentUserId)) {
                 continue;
             }
 

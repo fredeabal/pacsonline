@@ -55,8 +55,17 @@
               </td>
               <td class="text-muted"><?= esc(mb_strtolower((string) $u->email, 'UTF-8')) ?></td>
               <td class="text-muted">
-                <?php $uCenterId = ! empty($u->center_id) ? (int) $u->center_id : null; ?>
-                <?= $uCenterId !== null && isset($centersById[$uCenterId]) ? esc(mb_strtoupper($centersById[$uCenterId], 'UTF-8')) : 'TODOS' ?>
+                <?php
+                  $uCenterIds = $userCentersMap[(int) $u->id] ?? (! empty($u->center_id) ? [(int) $u->center_id] : []);
+                  $uCenterNames = [];
+                  foreach ($uCenterIds as $cid) {
+                      if (isset($centersById[$cid])) {
+                          $uCenterNames[] = mb_strtoupper($centersById[$cid], 'UTF-8');
+                      }
+                  }
+                  $uCenterText = $uCenterNames !== [] ? implode(', ', $uCenterNames) : 'TODOS';
+                ?>
+                <span class="d-inline-block text-truncate align-middle" style="max-width: 200px;" title="<?= esc($uCenterText) ?>"><?= esc($uCenterText) ?></span>
               </td>
               <td class="text-center">
                 <span class="badge <?= $badge ?> fw-semibold"><?= esc($roleLabel) ?></span>
@@ -126,9 +135,18 @@
               <div>
                 <strong class="d-block fw-semibold text-body"><?= esc(mb_strtoupper((string) ($u->full_name ?: $u->username), 'UTF-8')) ?></strong>
                 <span class="text-muted small d-block mb-1"><?= esc(mb_strtolower((string) $u->email, 'UTF-8')) ?></span>
-                <?php $mCenterId = ! empty($u->center_id) ? (int) $u->center_id : null; ?>
+                <?php
+                  $mCenterIds = $userCentersMap[(int) $u->id] ?? (! empty($u->center_id) ? [(int) $u->center_id] : []);
+                  $mCenterNames = [];
+                  foreach ($mCenterIds as $cid) {
+                      if (isset($centersById[$cid])) {
+                          $mCenterNames[] = mb_strtoupper($centersById[$cid], 'UTF-8');
+                      }
+                  }
+                  $mCenterText = $mCenterNames !== [] ? implode(', ', $mCenterNames) : 'TODOS';
+                ?>
                 <span class="text-muted small d-block mb-1">
-                  <?= $mCenterId !== null && isset($centersById[$mCenterId]) ? esc(mb_strtoupper($centersById[$mCenterId], 'UTF-8')) : 'TODOS' ?>
+                  <?= esc($mCenterText) ?>
                 </span>
                 <span class="badge <?= $badge ?> fw-semibold"><?= esc($roleLabel) ?></span>
               </div>

@@ -14,7 +14,33 @@
       <?php if ($isDraftsView): ?>
         <input type="hidden" name="status" value="in_review">
       <?php else: ?>
-      <div class="col-12 col-sm-6 col-lg-3">
+      <?php
+        $filterCenters   = $filterCenters ?? [];
+        $centerVal       = $centerFilter ?? null;
+        $canFilterCenter = $filterCenters !== [];
+        $wlColClass      = $canFilterCenter ? 'col-12 col-sm-6 col-xl' : 'col-12 col-sm-6 col-lg-3';
+      ?>
+      <?php if ($canFilterCenter): ?>
+      <div class="<?= $wlColClass ?>">
+        <div class="input-group flex-nowrap">
+          <span class="input-group-text"><i class="ti ti-building-hospital"></i></span>
+          <div class="flex-grow-1 min-w-0">
+            <select name="center_id" class="form-select worklist-filter-select" aria-label="Filtrar por centro">
+              <option value="" <?= $centerVal === null ? 'selected' : '' ?>>Centro: Todos</option>
+              <?php if (! empty($canFilterNoCenter)): ?>
+                <option value="0" <?= $centerVal === 0 ? 'selected' : '' ?>>Centro: Sin asignar</option>
+              <?php endif; ?>
+              <?php foreach ($filterCenters as $fc): ?>
+                <option value="<?= (int) $fc['id'] ?>" <?= $centerVal === (int) $fc['id'] ? 'selected' : '' ?>>
+                  Centro: <?= esc((string) $fc['name']) ?>
+                </option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+        </div>
+      </div>
+      <?php endif; ?>
+      <div class="<?= $wlColClass ?>">
         <div class="input-group flex-nowrap">
           <span class="input-group-text"><i class="ti ti-user-check"></i></span>
           <div class="flex-grow-1 min-w-0">
@@ -25,7 +51,7 @@
           </div>
         </div>
       </div>
-      <div class="col-12 col-sm-6 col-lg-3">
+      <div class="<?= $wlColClass ?>">
         <div class="input-group flex-nowrap">
           <span class="input-group-text"><i class="ti ti-list-check"></i></span>
           <div class="flex-grow-1 min-w-0">
@@ -38,7 +64,7 @@
           </div>
         </div>
       </div>
-      <div class="col-12 col-sm-6 col-lg-3">
+      <div class="<?= $wlColClass ?>">
         <div class="input-group flex-nowrap">
           <span class="input-group-text"><i class="ti ti-scan"></i></span>
           <div class="flex-grow-1 min-w-0">
@@ -51,7 +77,7 @@
           </div>
         </div>
       </div>
-      <div class="col-12 col-sm-6 col-lg-3">
+      <div class="<?= $wlColClass ?>">
         <div class="input-group flex-nowrap">
           <span class="input-group-text"><i class="ti ti-calendar"></i></span>
           <div class="flex-grow-1 min-w-0">

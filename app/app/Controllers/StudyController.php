@@ -57,6 +57,24 @@ class StudyController extends BaseController
         if ($modalityFilter === '') {
             $modalityFilter = 'ALL';
         }
+
+        // Filtro por centro (visible para admin/usuarios globales y usuarios asignados a varios centros)
+        $filterCenters = [];
+        if ($canViewAll) {
+            $filterCenters = model(MedicalCenterModel::class)->orderBy('name', 'ASC')->findAll();
+        } elseif ($scopedCenterIds !== null && count($scopedCenterIds) > 1) {
+            $filterCenters = model(MedicalCenterModel::class)->whereIn('id', $scopedCenterIds)->orderBy('name', 'ASC')->findAll();
+        }
+        $rawCenter    = $this->request->getGet('center_id');
+        $centerFilter = null;
+        if ($rawCenter !== null && $rawCenter !== '') {
+            $candidate = (int) $rawCenter;
+            if ($canViewAll && $candidate >= 0) {
+                $centerFilter = $candidate;
+            } elseif ($scopedCenterIds !== null && in_array($candidate, $scopedCenterIds, true)) {
+                $centerFilter = $candidate;
+            }
+        }
         $dateFilter = resolve_date_filter(
             $this->request->getGet('date_preset'),
             $this->request->getGet('date_from'),
@@ -90,6 +108,12 @@ class StudyController extends BaseController
                 $rec = $matchingRecords[$mUid] ?? null;
                 if ($scope === 'mine' && (int) ($rec['assigned_doctor_id'] ?? 0) !== $userId) {
                     continue;
+                }
+                if ($centerFilter !== null) {
+                    $recCenterId = (int) ($rec['center_id'] ?? 0);
+                    if ($centerFilter === 0 ? $recCenterId !== 0 : $recCenterId !== $centerFilter) {
+                        continue;
+                    }
                 }
                 if ($modalityFilter !== 'ALL' && ! empty($rec['modality']) && strtoupper((string) $rec['modality']) !== $modalityFilter) {
                     continue;
@@ -131,7 +155,7 @@ class StudyController extends BaseController
                     $rawStudies[] = $found;
                 }
             }
-        } elseif ($canViewAll) {
+        } elseif ($canViewAll && $centerFilter === null) {
             $baseQuery = [];
             $dateRange = build_dicom_date_range($dateFrom, $dateTo);
             if ($dateRange !== null) {
@@ -165,10 +189,16 @@ class StudyController extends BaseController
                 $ownedRows    = [];
                 $hasNext      = false;
             } else {
-                $applyLocalFilters = static function (StudyModel $model) use ($scopedCenterIds, $userId, $scope, $modalityFilter, $dateFrom, $dateTo, $search, $statusUidsFilter, $excludeStatusUids): StudyModel {
-                    if ($scopedCenterIds !== null) {
+                $applyLocalFilters = static function (StudyModel $model) use ($scopedCenterIds, $centerFilter, $canViewAll, $userId, $scope, $modalityFilter, $dateFrom, $dateTo, $search, $statusUidsFilter, $excludeStatusUids): StudyModel {
+                    if ($centerFilter !== null) {
+                        if ($centerFilter === 0) {
+                            $model->where('center_id IS NULL', null, false);
+                        } else {
+                            $model->where('center_id', $centerFilter);
+                        }
+                    } elseif ($scopedCenterIds !== null) {
                         $model->whereIn('center_id', $scopedCenterIds);
-                    } else {
+                    } elseif (! $canViewAll) {
                         $model->where('owner_user_id', $userId);
                     }
 
@@ -201,12 +231,12 @@ class StudyController extends BaseController
                     return $model;
                 };
 
-                if ($scopedCenterIds !== null) {
+                if ($scopedCenterIds !== null || $centerFilter !== null) {
                     $totalStudies = (int) $applyLocalFilters(model(StudyModel::class))->countAllResults();
                 }
 
                 $listQuery = $applyLocalFilters(model(StudyModel::class));
-                if ($scopedCenterIds !== null) {
+                if ($scopedCenterIds !== null || $centerFilter !== null) {
                     $listQuery->orderBy('study_date', 'DESC')->orderBy('id', 'DESC');
                 } else {
                     $listQuery->orderBy('id', 'DESC');
@@ -299,6 +329,9 @@ class StudyController extends BaseController
             'modalityFilter'      => $modalityFilter,
             'availableModalities' => $modalities,
             'canFilterScope'      => $canReview,
+            'filterCenters'       => $filterCenters,
+            'centerFilter'        => $centerFilter,
+            'canFilterNoCenter'   => $canViewAll,
             'datePreset'          => $datePreset,
             'dateFrom'            => $dateFrom,
             'dateTo'              => $dateTo,

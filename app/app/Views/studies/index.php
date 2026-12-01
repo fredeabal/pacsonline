@@ -15,15 +15,44 @@
       $scopeVal        = $scope ?? 'all';
       $statusVal       = $statusFilter ?? 'all';
       $modalityVal     = $modalityFilter ?? 'ALL';
+      $centerVal       = $centerFilter ?? null;
+      $filterCenters   = $filterCenters ?? [];
       $canFilterScope  = ! empty($canFilterScope);
-      $filterColClass  = $canFilterScope ? 'col-12 col-sm-6 col-lg-3' : 'col-12 col-sm-4';
+      $canFilterCenter = $filterCenters !== [];
+      $filterCount     = 3 + ($canFilterScope ? 1 : 0) + ($canFilterCenter ? 1 : 0);
+      $filterColClass  = match ($filterCount) {
+          5       => 'col-12 col-sm-6 col-xl',
+          4       => 'col-12 col-sm-6 col-lg-3',
+          default => 'col-12 col-sm-4',
+      };
       $hasActiveFilter = ! empty($search)
           || ($datePreset ?? 'all') !== 'all'
           || $scopeVal !== 'all'
           || $statusVal !== 'all'
-          || $modalityVal !== 'ALL';
+          || $modalityVal !== 'ALL'
+          || $centerVal !== null;
     ?>
     <form id="studiesSearchForm" method="get" action="<?= base_url('studies') ?>" class="row g-2 mb-3">
+      <?php if ($canFilterCenter): ?>
+      <div class="<?= $filterColClass ?>">
+        <div class="input-group flex-nowrap">
+          <span class="input-group-text"><i class="ti ti-building-hospital"></i></span>
+          <div class="flex-grow-1 min-w-0">
+            <select name="center_id" class="form-select studies-filter-select" aria-label="Filtrar por centro">
+              <option value="" <?= $centerVal === null ? 'selected' : '' ?>>Centro: Todos</option>
+              <?php if (! empty($canFilterNoCenter)): ?>
+                <option value="0" <?= $centerVal === 0 ? 'selected' : '' ?>>Centro: Sin asignar</option>
+              <?php endif; ?>
+              <?php foreach ($filterCenters as $fc): ?>
+                <option value="<?= (int) $fc['id'] ?>" <?= $centerVal === (int) $fc['id'] ? 'selected' : '' ?>>
+                  Centro: <?= esc((string) $fc['name']) ?>
+                </option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+        </div>
+      </div>
+      <?php endif; ?>
       <?php if ($canFilterScope): ?>
       <div class="<?= $filterColClass ?>">
         <div class="input-group flex-nowrap">

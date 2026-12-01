@@ -53,6 +53,26 @@ class ReportController extends BaseController
         if ($modalityFilter === '') {
             $modalityFilter = 'ALL';
         }
+
+        // Filtro por centro (visible para médicos/supervisores globales o asignados a varios centros)
+        $filterCenters = [];
+        if ($scopedCenterIds === null) {
+            $filterCenters = model(\App\Models\MedicalCenterModel::class)->orderBy('name', 'ASC')->findAll();
+        } elseif (count($scopedCenterIds) > 1) {
+            $filterCenters = model(\App\Models\MedicalCenterModel::class)->whereIn('id', $scopedCenterIds)->orderBy('name', 'ASC')->findAll();
+        }
+        $rawCenter    = $this->request->getGet('center_id');
+        $centerFilter = null;
+        if ($rawCenter !== null && $rawCenter !== '') {
+            $candidate = (int) $rawCenter;
+            if ($scopedCenterIds === null && $candidate >= 0) {
+                $centerFilter = $candidate;
+            } elseif ($scopedCenterIds !== null && in_array($candidate, $scopedCenterIds, true)) {
+                $centerFilter = $candidate;
+            }
+        }
+        $effectiveCenterIds = ($centerFilter !== null && $centerFilter > 0) ? [$centerFilter] : $scopedCenterIds;
+        $onlyWithoutCenter  = ($centerFilter === 0 && $scopedCenterIds === null);
         $search     = trim((string) ($this->request->getGet('q') ?? ''));
         $dateFilter = resolve_date_filter(
             $this->request->getGet('date_preset'),
@@ -77,11 +97,12 @@ class ReportController extends BaseController
                 $dateTo,
                 $userId,
                 $isSupervisor,
-                $scopedCenterIds,
+                $effectiveCenterIds,
                 $perPage,
-                $offset
+                $offset,
+                $onlyWithoutCenter
             );
-        } elseif ($scopedCenterIds !== null || $scope === 'mine') {
+        } elseif ($effectiveCenterIds !== null || $onlyWithoutCenter || $scope === 'mine') {
             [$studies, $hasNext, $totalCount] = $this->paginateWorklistFromStudies(
                 $orthanc,
                 $filter,
@@ -91,9 +112,10 @@ class ReportController extends BaseController
                 $dateFrom,
                 $dateTo,
                 $userId,
-                $scopedCenterIds,
+                $effectiveCenterIds,
                 $perPage,
-                $offset
+                $offset,
+                $onlyWithoutCenter
             );
         } else {
             [$studies, $hasNext, $totalCount] = $this->paginateWorklistFromOrthanc(
@@ -186,6 +208,9 @@ class ReportController extends BaseController
             'scope'               => $scope,
             'modalityFilter'      => $modalityFilter,
             'availableModalities' => $modalities,
+            'filterCenters'       => $filterCenters,
+            'centerFilter'        => $centerFilter,
+            'canFilterNoCenter'   => $scopedCenterIds === null,
             'page'                => $page,
             'perPage'             => $perPage,
             'hasNext'             => $hasNext,
@@ -215,10 +240,11 @@ class ReportController extends BaseController
         bool $isSupervisor,
         ?array $scopedCenterIds,
         int $perPage,
-        int $offset
+        int $offset,
+        bool $onlyWithoutCenter = false
     ): array {
         $db         = \Config\Database::connect();
-        $buildQuery = static function () use ($db, $filter, $scope, $modalityFilter, $search, $dateFrom, $dateTo, $userId, $isSupervisor, $scopedCenterIds) {
+        $buildQuery = static function () use ($db, $filter, $scope, $modalityFilter, $search, $dateFrom, $dateTo, $userId, $isSupervisor, $scopedCenterIds, $onlyWithoutCenter) {
             $builder = $db->table('medical_reports mr')
                 ->join('studies s', 's.study_instance_uid = mr.study_instance_uid', 'left');
 
@@ -239,7 +265,9 @@ class ReportController extends BaseController
             if ($scope === 'mine') {
                 $builder->where('s.assigned_doctor_id', $userId);
             }
-            if ($scopedCenterIds !== null) {
+            if ($onlyWithoutCenter) {
+                $builder->where('s.center_id IS NULL', null, false);
+            } elseif ($scopedCenterIds !== null) {
                 $builder->whereIn('s.center_id', $scopedCenterIds);
             }
             if ($modalityFilter !== 'ALL') {
@@ -312,13 +340,16 @@ class ReportController extends BaseController
         int $userId,
         ?array $scopedCenterIds,
         int $perPage,
-        int $offset
+        int $offset,
+        bool $onlyWithoutCenter = false
     ): array {
         $db         = \Config\Database::connect();
-        $buildQuery = static function () use ($db, $filter, $scope, $modalityFilter, $search, $dateFrom, $dateTo, $userId, $scopedCenterIds) {
+        $buildQuery = static function () use ($db, $filter, $scope, $modalityFilter, $search, $dateFrom, $dateTo, $userId, $scopedCenterIds, $onlyWithoutCenter) {
             $builder = $db->table('studies s');
 
-            if ($scopedCenterIds !== null) {
+            if ($onlyWithoutCenter) {
+                $builder->where('s.center_id IS NULL', null, false);
+            } elseif ($scopedCenterIds !== null) {
                 $builder->whereIn('s.center_id', $scopedCenterIds);
             }
             if ($scope === 'mine') {
